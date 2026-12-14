@@ -6,8 +6,8 @@ import FormalConjectures.Wikipedia.ColossallyAbundantNumber
 /-!
 # Separating the two rational logarithm obstructions
 
-H1 concerns three logarithms in geometric progression. H2 only concerns
-four logarithms of positive rationals linearly independent over the integers.
+H1 and H2 exclude quadratic relations among three and four independent
+logarithms respectively. H3 handles dependent triples by Gelfond-Schneider.
 A rational relation on the original four logs gives a nontrivial geometric
 progression by multiplying powers. This avoids any hypothesis about complex
 exponentials, algebraic values, or arbitrary independent real arguments.
@@ -17,8 +17,9 @@ namespace OMA.R_ColossallyAbundantNumber_alaoglu_erdos_prime_powers_rational_con
 
 def H1 : Prop :=
   ∀ A B C : ℚ, 0 < A → 0 < B → 0 < C → A ≠ 1 →
-    Real.log (B : ℝ) ^ 2 = Real.log (A : ℝ) * Real.log (C : ℝ) →
-    ∃ t : ℚ, Real.log (B : ℝ) = (t : ℝ) * Real.log (A : ℝ)
+    (∀ a b c : ℤ, (a : ℝ) * Real.log (A : ℝ) + (b : ℝ) * Real.log (B : ℝ) =
+      (c : ℝ) * Real.log (C : ℝ) → a = 0 ∧ b = 0 ∧ c = 0) →
+    Real.log (B : ℝ) ^ 2 ≠ Real.log (A : ℝ) * Real.log (C : ℝ)
 
 def H2 : Prop :=
   ∀ u v r s : ℚ, 0 < u → 0 < v → 0 < r → 0 < s →
@@ -26,6 +27,13 @@ def H2 : Prop :=
       (c : ℝ) * Real.log (r : ℝ) + (d : ℝ) * Real.log (s : ℝ) →
       a = 0 ∧ b = 0 ∧ c = 0 ∧ d = 0) →
     Real.log (u : ℝ) * Real.log (s : ℝ) ≠ Real.log (v : ℝ) * Real.log (r : ℝ)
+
+def H3 : Prop :=
+  ∀ A B C : ℚ, 0 < A → 0 < B → 0 < C → A ≠ 1 →
+    ¬ (∀ a b c : ℤ, (a : ℝ) * Real.log (A : ℝ) + (b : ℝ) * Real.log (B : ℝ) =
+      (c : ℝ) * Real.log (C : ℝ) → a = 0 ∧ b = 0 ∧ c = 0) →
+    Real.log (B : ℝ) ^ 2 = Real.log (A : ℝ) * Real.log (C : ℝ) →
+    ∃ t : ℚ, Real.log (B : ℝ) = (t : ℝ) * Real.log (A : ℝ)
 
 -- Source: https://github.com/lefttosolve2/open-math-agents/blob/7aa0aece79851f8f575268b77f1caf7e78ae0625/proofs/ColossallyAbundantNumber.alaoglu_erdos_prime_powers_rational_conjecture.R1.H2.lean (via LTS Wiki)
 theorem rational_exponent :
@@ -108,8 +116,17 @@ lemma log_pair {u v : ℚ} (hu : 0 < u) (hv : 0 < v) (a b : ℤ) :
   push_cast
   rw [Real.log_mul (zpow_pos hu' a).ne' (zpow_pos hv' b).ne', Real.log_zpow, Real.log_zpow]
 
-theorem main : H1 → H2 → type_of% @ColossallyAbundantNumber.alaoglu_erdos_prime_powers_rational_conjecture := by
-  intro gp det p q x hp hq hpq hr₁ hr₂
+theorem main : H1 → H2 → H3 → type_of% @ColossallyAbundantNumber.alaoglu_erdos_prime_powers_rational_conjecture := by
+  intro no_gp det dependent p q x hp hq hpq hr₁ hr₂
+  have gp :
+    ∀ A B C : ℚ, 0 < A → 0 < B → 0 < C → A ≠ 1 →
+      Real.log (B : ℝ) ^ 2 = Real.log (A : ℝ) * Real.log (C : ℝ) →
+      ∃ t : ℚ, Real.log (B : ℝ) = (t : ℝ) * Real.log (A : ℝ) := by
+    intro U V W hu hv hw ne eq
+    by_cases hi : (∀ a b c : ℤ, (a : ℝ) * Real.log (U : ℝ) + (b : ℝ) * Real.log (V : ℝ) =
+      (c : ℝ) * Real.log (W : ℝ) → a = 0 ∧ b = 0 ∧ c = 0)
+    · exact False.elim (no_gp U V W hu hv hw ne hi eq)
+    · exact dependent U V W hu hv hw ne hi eq
   obtain ⟨r, hr⟩ := hr₁
   obtain ⟨s, hs⟩ := hr₂
   have hp0 : (0 : ℝ) < p := by exact_mod_cast hp.pos
