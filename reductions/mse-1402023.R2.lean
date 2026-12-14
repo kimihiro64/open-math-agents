@@ -2015,12 +2015,402 @@ theorem noTwoPower {n : ℕ} (j : ℕ) (hn : n = 2^j)
     have hg := hm.symm.trans he
     norm_num at hg
 
-/-- With odd divisor count, both bases are squares. The count avoids
-3 and odd prime powers and satisfies a simultaneous order test. -/
+/- The count of divisors of the left input is coprime to twice the
+   original divisor count. This forbids a family of Mersenne factors.
+   For counts divisible by five we also compare squared geometric sums
+   modulo five. A calculation modulo 25 strips each factor of five. -/
+theorem coprimeCountPower {s k : ℕ} (hs : 0 < s) :
+    (σ 0 (s^k)).Coprime k := by
+  induction s using Nat.recOnPrimeCoprime with
+  | zero => omega
+  | prime_pow p a hp =>
+    rw [← pow_mul,sigma_zero_apply_prime_pow hp]
+    have ht : (a*k+1).gcd k ∣ a*k :=
+      dvd_mul_of_dvd_right (Nat.gcd_dvd_right _ _) _
+    have hg : (a*k+1).gcd k ∣ 1 :=
+      (Nat.dvd_add_right ht).mp (Nat.gcd_dvd_left _ _)
+    exact Nat.eq_one_of_dvd_one hg
+  | coprime a b ha hb hc ia ib =>
+    rw [mul_pow,isMultiplicative_sigma.map_mul_of_coprime (hc.pow k k)]
+    exact (ia (by omega)).mul_left (ib (by omega))
+
+theorem imageTau {n : ℕ} (hn : 0 < n)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2)) :
+    (σ 0 (σ 1 n ^ σ 0 n)).Coprime (2*σ 0 n) := by
+  have hs := sigma_pos 1 n hn.ne'
+  have hodd : Odd (σ 0 (σ 1 n ^ σ 0 n)) := by
+    rcases Nat.even_or_odd (σ 0 n) with h|h
+    · obtain ⟨b,hb⟩ := h
+      rw [hb,← mul_two, pow_mul]
+      exact (oddSigmaSquare (pow_ne_zero _ hs.ne')).1
+    rw [prod_divisors_sq] at he
+    obtain ⟨t,ht⟩ := (squareBase hn (squareOfOddTau h) he).1
+    have hne : t ≠ 0 := by intro hh; rw [ht,hh] at hs; simp at hs
+    rw [ht,← pow_two,pow_right_comm]
+    exact (oddSigmaSquare (pow_ne_zero _ hne)).1
+  apply Nat.Coprime.mul_right _ (coprimeCountPower hs)
+  apply Nat.Coprime.symm
+  rwa [Nat.prime_two.coprime_iff_not_dvd,← even_iff_two_dvd,Nat.not_even_iff_odd]
+
+theorem forbidPrime {n q e : ℕ} (hn : 0 < n) (hq : q.Prime)
+    (ht : q*(q-1) ∣ (2*σ 0 n)^e)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2)) :
+    ¬ q ∣ 2^(σ 0 n+1)-1 := by
+  have hh := ((imageTau hn he).pow_right e).of_dvd_right ht
+  have hpos := pow_pos (sigma_pos 1 n hn.ne') (σ 0 n)
+  intro hd
+  exact avoidSigma hq hpos hh (by rw [he];exact dvd_mul_of_dvd_left hd _)
+
+theorem fiveTest {n : ℕ} (hn : 0 < n)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2))
+    (h5 : 5 ∣ σ 0 n) :
+    ¬4 ∣ σ 0 n+1 := by
+  intro hd
+  have h20 : 5*(5-1) ∣ (2*σ 0 n)^2 := by
+    rw [mul_pow]
+    rw [mul_comm (5:ℕ) (5-1)]
+    exact Nat.mul_dvd_mul (dvd_refl (2^2)) (h5.trans (dvd_pow_self _ (by decide : 2≠0)))
+  apply forbidPrime hn (by decide : Nat.Prime 5) h20 he
+  obtain ⟨r,hr⟩ := hd
+  rw [hr,pow_mul]
+  have hp : (2^4)^r % 5 = 1 := by rw [Nat.pow_mod];norm_num
+  omega
+
+theorem squareFive {x k : ℕ} (hx : ¬5 ∣ x) (hk : 5 ∣ k) (ho : Odd k) :
+    (σ 1 ((x^2)^k) : ZMod 5)^2 = (x:ZMod 5)^2 := by
+  let _ : Fact (Nat.Prime 5) := ⟨by decide⟩
+  induction x using Nat.recOnPrimeCoprime with
+  | zero => simp at hx
+  | prime_pow p a hp =>
+    rw [← pow_mul p a 2,Nat.cast_pow,← pow_mul (p:ZMod 5) a 2]
+    by_cases ha : a=0
+    · simp [ha]
+    have hz : (p:ZMod 5) ≠ 0 := by
+      intro h
+      exact hx (((ZMod.natCast_eq_zero_iff p 5).mp h).trans (dvd_pow_self p ha))
+    have h4 : (p:ZMod 5)^4 = 1 := ZMod.pow_card_sub_one_eq_one hz
+    have he : (p:ZMod 5)^(a*2*k) = (p:ZMod 5)^(a*2) := by
+      obtain ⟨b,hb⟩ := ho
+      rw [hb,show a*2*(2*b+1) = 4*(a*b) + a*2 by ring,pow_add,pow_mul,h4,one_pow,one_mul]
+    by_cases h1 : (p:ZMod 5)=1
+    · rw [rowOne (e:=a*2) hp hk (by simp [h1]),h1,one_pow,one_pow]
+    rw [← pow_mul,sigma_one_apply_prime_pow hp,Nat.cast_sum]
+    simp_rw [Nat.cast_pow]
+    apply mul_right_cancel₀ (pow_ne_zero 2 (sub_ne_zero.mpr h1))
+    rw [← mul_pow,geom_sum_mul,pow_succ (p:ZMod 5) (a*2*k),he]
+    have hprod : ((p:ZMod 5)^(a*2)-1)*((p:ZMod 5)^(a*2)*(p:ZMod 5)^2-1) = 0 := by
+      rw [← pow_add]
+      rcases Nat.even_or_odd a with ⟨b,hb⟩|⟨b,hb⟩
+      · rw [hb,show (b+b)*2=4*b by omega,pow_mul (p:ZMod 5) 4,h4,one_pow,sub_self,zero_mul]
+      rw [hb,show (2*b+1)*2+2=4*(b+1) by omega,pow_mul (p:ZMod 5) 4,h4,one_pow,sub_self,mul_zero]
+    calc
+      _ = (p:ZMod 5)^(a*2)*((p:ZMod 5)-1)^2 +
+          ((p:ZMod 5)^(a*2)-1)*((p:ZMod 5)^(a*2)*(p:ZMod 5)^2-1) := by ring
+      _ = _ := by rw [hprod,add_zero]
+  | coprime a b _ _ hc ia ib =>
+    rw [mul_pow,mul_pow,isMultiplicative_sigma.map_mul_of_coprime ((hc.pow _ _).pow _ _),
+      Nat.cast_mul,mul_pow,ia (fun h => hx (dvd_mul_of_dvd_left h _)),
+      ib (fun h => hx (dvd_mul_of_dvd_right h _)),Nat.cast_mul,mul_pow]
+
+theorem liftRow (b : ZMod 25) (t : ℕ) :
+    (∑ i ∈ Finset.range t, (1+5*b)^i) =
+       (t:ZMod 25)*(1+15*b*((t:ZMod 25)-1)) := by
+  induction t with
+  | zero => simp
+  | succ t ih =>
+    rw [Finset.sum_range_succ']
+    simp_rw [pow_succ]
+    rw [← Finset.sum_mul,ih,pow_zero,Nat.cast_succ]
+    calc
+      _ = ((t:ZMod 25)+1)*(1+15*b*(((t:ZMod 25)+1)-1)) +
+        25*(3*t*b^2*((t:ZMod 25)-1)-b*t) := by ring
+      _ = _ := by rw [show (25:ZMod 25) = 0 by decide,zero_mul,add_zero]
+
+theorem unitLift {x : ℕ} (h : (x:ZMod 5) = 1) : ∃ b : ZMod 25, (x:ZMod 25) = 1+5*b := by
+  have hx := congrArg ZMod.val h
+  rw [ZMod.val_natCast,show (1:ZMod 5).val = 1 by decide] at hx
+  refine ⟨((x/5:ℕ):ZMod 25),?_⟩
+  have h' : x = 1+5*(x/5) := by rw [← hx,Nat.mod_add_div]
+  exact (congrArg (fun z : ℕ => (z:ZMod 25)) h').trans (by simp)
+
+theorem splitFive {p : ℕ} (hp : (p:ZMod 5) = 1) :
+    ∃ y : ℕ, (∑ i ∈ Finset.range 5, p^i) = 5*y ∧ (y:ZMod 5) = 1 := by
+  obtain ⟨b,hb⟩ := unitLift hp
+  have he : ((∑ i ∈ Finset.range 5, p^i : ℕ):ZMod 25) = 5 := by
+    rw [Nat.cast_sum]
+    simp_rw [Nat.cast_pow,hb]
+    rw [liftRow,Nat.cast_ofNat]
+    calc
+      _ = 5+25*(12*b) := by ring
+      _ = 5 := by rw [show (25:ZMod 25) = 0 by decide,zero_mul,add_zero]
+  have h := congrArg ZMod.val he
+  rw [ZMod.val_natCast,show (5:ZMod 25).val = 5 by decide] at h
+  let z := ∑ i ∈ Finset.range 5, p^i
+  change z % 25 = 5 at h
+  refine ⟨1+5*(z/25),?_,?_⟩
+  · change z = _
+    omega
+  simp [show (5:ZMod 5) = 0 by decide]
+
+theorem stripRow {p t : ℕ} (hp : (p:ZMod 5)=1) (ht : 0 < t) :
+    ∃ b d y : ℕ, d ∣ t ∧ ¬5 ∣ d ∧
+      (∑ i ∈ Finset.range t, p^i) = 5^b*y ∧ (y:ZMod 5) = d := by
+  induction t using Nat.strong_induction_on generalizing p with
+  | h t ih =>
+    by_cases h : 5 ∣ t
+    · obtain ⟨j,hj⟩ := h
+      have hz : ((p^5:ℕ):ZMod 5)=1 := by rw [Nat.cast_pow,hp,one_pow]
+      obtain ⟨b,d,y,hd,h5,hy,hc⟩ := ih j (by omega) hz (by omega)
+      obtain ⟨z,he,hm⟩ := splitFive hp
+      refine ⟨b+1,d,y*z,hd.trans (by rw [hj];exact dvd_mul_left _ _),h5,?_,?_⟩
+      · rw [hj,blockSum,he,hy,pow_succ];ring
+      rw [Nat.cast_mul,hc,hm,mul_one]
+    refine ⟨0,t,_,dvd_refl _,h,by rw [pow_zero,one_mul],?_⟩
+    rw [Nat.cast_sum]
+    simp [hp]
+
+theorem stripFourth {n : ℕ} (hn : 0 < n) :
+    ∃ b d y : ℕ, d ∣ σ 0 (n^4) ∧ ¬5 ∣ d ∧
+      σ 1 (n^4) = 5^b*y ∧ (y:ZMod 5) = d := by
+  let _ : Fact (Nat.Prime 5) := ⟨by decide⟩
+  induction n using Nat.recOnPrimeCoprime with
+  | zero => omega
+  | prime_pow p e hp =>
+    rw [← pow_mul,sigma_zero_apply_prime_pow hp,sigma_one_apply_prime_pow hp]
+    by_cases h : (p:ZMod 5)=1
+    · exact stripRow h (by omega)
+    refine ⟨0,1,_,one_dvd _,by decide,by rw [pow_zero,one_mul],?_⟩
+    rw [Nat.cast_sum,Nat.cast_one]
+    simp_rw [Nat.cast_pow]
+    apply mul_right_cancel₀ (sub_ne_zero.mpr h)
+    rw [geom_sum_mul,one_mul]
+    by_cases h0 : (p:ZMod 5)=0
+    · simp [h0]
+    have h4 : (p:ZMod 5)^4 = 1 := ZMod.pow_card_sub_one_eq_one h0
+    rw [pow_succ,mul_comm e 4,pow_mul,h4,one_pow,one_mul]
+  | coprime a b ha hb hc ia ib =>
+    obtain ⟨e,d,y,hd,h5,hy,hm⟩ := ia (by omega)
+    obtain ⟨f,c,z,hc',h5',hz,hz'⟩ := ib (by omega)
+    rw [mul_pow,isMultiplicative_sigma.map_mul_of_coprime (hc.pow _ _),
+      isMultiplicative_sigma.map_mul_of_coprime (hc.pow _ _)]
+    refine ⟨e+f,d*c,y*z,Nat.mul_dvd_mul hd hc',?_,?_,?_⟩
+    · intro h
+      exact ((by decide : Nat.Prime 5).dvd_mul.mp h).elim h5 h5'
+    · rw [hy,hz,pow_add];ring
+    rw [Nat.cast_mul,hm,hz',Nat.cast_mul]
+
+theorem stripSquareFive {s b y k : ℕ} (hs : 0 < s) (hsq : IsSquare s)
+    (he : s=5^b*y) (hy : ¬5 ∣ y) (hk : 5 ∣ k) (ho : Odd k) :
+    (σ 1 (s^k) : ZMod 5)^2 = y := by
+  let _ : Fact (Nat.Prime 5) := ⟨by decide⟩
+  have hc := ((by decide : Nat.Prime 5).coprime_iff_not_dvd.mpr hy).pow_left b
+  have ht : Odd (σ 0 s) := by
+    obtain ⟨x,hx⟩ := hsq
+    rw [hx,← pow_two]
+    exact (oddSigmaSquare (show x ≠ 0 by intro h;rw [hx,h,zero_mul] at hs;omega)).1
+  rw [he,isMultiplicative_sigma.map_mul_of_coprime hc,Nat.odd_mul] at ht
+  have h1 : (σ 1 ((5^b)^k) : ZMod 5) = 1 :=
+    rowOne (by decide : Nat.Prime 5) hk (by simp [show (5:ZMod 5)=0 by decide])
+  rw [he,mul_pow,isMultiplicative_sigma.map_mul_of_coprime (hc.pow _ _),Nat.cast_mul,h1,one_mul]
+  obtain ⟨x,hx⟩ := squareOfOddTau ht.2
+  rw [← pow_two] at hx
+  rw [hx,Nat.cast_pow]
+  rw [hx] at hy
+  exact squareFive (fun h => hy (h.trans (dvd_pow_self _ (by decide : 2 ≠ 0)))) hk ho
+
+theorem fourthFive {n : ℕ} (hn : 0 < n) (hk : 5 ∣ σ 0 n)
+    (hf : ∃ x : ℕ, n=x^4)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2)) :
+    ∃ d : ℕ, d ∣ σ 0 n ∧ d % 5 = 4 := by
+  let _ : Fact (Nat.Prime 5) := ⟨by decide⟩
+  obtain ⟨x,hx⟩ := hf
+  have hx0 : 0 < x := by by_contra! h;rw [hx,show x=0 by omega] at hn;norm_num at hn
+  have h4 : σ 0 n % 4 = 1 := by
+    rw [hx]
+    clear he hn hk hx
+    induction x using Nat.recOnPrimeCoprime with
+    | zero => omega
+    | prime_pow p e hp => rw [← pow_mul,sigma_zero_apply_prime_pow hp];omega
+    | coprime a b ha hb hc ia ib =>
+      rw [mul_pow,isMultiplicative_sigma.map_mul_of_coprime (hc.pow _ _),
+        Nat.mul_mod,ia (by omega),ib (by omega)]
+  have ho : Odd (σ 0 n) := by rw [Nat.odd_iff];omega
+  rw [prod_divisors_sq] at he
+  have hs := (squareBase hn (squareOfOddTau ho) he).1
+  obtain ⟨b,d,y,hd,h5,hsy,hy⟩ := stripFourth hx0
+  rw [← hx] at hd hsy
+  have hy5 : ¬5 ∣ y := by
+    rw [← ZMod.natCast_eq_zero_iff,hy,ZMod.natCast_eq_zero_iff]
+    exact h5
+  have hu := zeroPeriod (t:=4) hx0 (by norm_num) hk
+  rw [← hx] at hu
+  have hL := stripSquareFive (sigma_pos _ _ hn.ne') hs hsy hy5 hk ho
+  rw [hy] at hL
+  have hpos : 1 ≤ (2:ℕ) ^ (σ 0 n+1) := Nat.succ_le_iff.mpr (by positivity)
+  have hM : (2:ZMod 5)^(σ 0 n+1) = 4 := by
+    rw [show σ 0 n + 1 = 4*(σ 0 n /4) + 2 by omega,pow_add,pow_mul,
+      show (2:ZMod 5)^4 = 1 by decide,one_pow,one_mul]
+    decide
+  rw [he,Nat.cast_mul,hu,mul_one,Nat.cast_sub hpos,Nat.cast_one,Nat.cast_pow,Nat.cast_ofNat,hM] at hL
+  have hval := congrArg ZMod.val hL.symm
+  rw [ZMod.val_natCast] at hval
+  exact ⟨d,hd,hval.trans (by decide)⟩
+
+theorem fourthOfCount {n : ℕ} (ht : ∀ d : ℕ, d ∣ σ 0 n → d % 4 = 1) :
+    ∃ x : ℕ, n=x^4 := by
+  induction n using Nat.recOnPrimeCoprime with
+  | zero => exact ⟨0,by decide⟩
+  | prime_pow p a hp =>
+    rw [sigma_zero_apply_prime_pow hp] at ht
+    have h := ht _ (dvd_refl _)
+    exact ⟨p^(a/4),by rw [← pow_mul,show a/4*4=a by omega]⟩
+  | coprime a b _ _ hc ia ib =>
+    rw [isMultiplicative_sigma.map_mul_of_coprime hc] at ht
+    obtain ⟨x,hx⟩ := ia (fun d hd => ht d (dvd_mul_of_dvd_left hd _))
+    obtain ⟨y,hy⟩ := ib (fun d hd => ht d (dvd_mul_of_dvd_right hd _))
+    exact ⟨x*y,by rw [mul_pow,hx,hy]⟩
+
+theorem no65 {n : ℕ} (hn : 0 < n) (hk : σ 0 n = 65)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2)) :
+    False := by
+  have ht : ∀ d : ℕ, d ∣ σ 0 n → d % 4 = 1 ∧ d % 5 ≠ 4 := by
+    intro d hd
+    rw [hk] at hd
+    have h := Nat.le_of_dvd (by decide) hd
+    interval_cases d <;> omega
+  obtain ⟨d,hd,hm⟩ := fourthFive hn (by omega) (fourthOfCount (fun d hd => (ht d hd).1)) he
+  exact (ht d hd).2 hm
+
+theorem smallCounts (k : ℕ) (h : k < 77) :
+    k = 1 ∨ 2 ∣ k ∨ 3 ∣ k ∨ (5 ∣ k ∧ 4 ∣ k+1) ∨ k.Prime ∨ k = 25 ∨ k = 49 ∨ k = 65 := by
+  interval_cases k <;> decide
+
+theorem squareMinimum {n : ℕ} (hn : 0 < n) (hs : IsSquare n)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2)) :
+    77 ≤ σ 0 n := by
+  have ho : Odd (σ 0 n) := by
+    obtain ⟨x,rfl⟩ := hs
+    rw [← pow_two]
+    exact (oddSigmaSquare (show x ≠ 0 by intro h;simp [h] at hn)).1
+  by_contra! h
+  rcases smallCounts _ h with h1|h2|h3|h5|hp|h25|h49|h65
+  · have hn1 := (sigma_eq_one_iff _ _).mp h1
+    rw [prod_divisors_sq,hn1] at he
+    norm_num at he
+  · exact Nat.not_even_iff_odd.mpr ho (even_iff_two_dvd.mpr h2)
+  · have h6 : 3*(3-1) ∣ (2*σ 0 n)^1 := by rw [pow_one];omega
+    apply forbidPrime hn (by decide : Nat.Prime 3) h6 he
+    obtain ⟨v,hv⟩ := ho
+    have hh : 2^(σ 0 n+1) % 3 = 1 := by
+      rw [hv,show 2*v+1+1 = 2*(v+1) by omega,pow_mul,Nat.pow_mod]
+      norm_num
+    omega
+  · exact fiveTest hn he h5.1 h5.2
+  · exact noOddPrimePower hn hp ho (by decide : 0 < 1) (by rw [pow_one]) he
+  · exact noOddPrimePower hn (q:=5) (r:=2) (by decide) (by decide) (by decide) h25 he
+  · exact noOddPrimePower hn (q:=7) (r:=2) (by decide) (by decide) (by decide) h49 he
+
+  · exact no65 hn h65 he
+
+theorem evenNonsquare {e : ℕ} (he : 0 < e) : ¬IsSquare (σ 1 (2^e)) := by
+  have hg := geom_sum_mul_add (1:ℕ) (e+1)
+  simp only [Nat.reduceAdd,mul_one] at hg
+  rw [← sigma_one_apply_prime_pow Nat.prime_two] at hg
+  have h4 : 4 ∣ (2:ℕ)^(e+1) := pow_dvd_pow 2 (show 2 ≤ e+1 by omega)
+  rintro ⟨y,hy⟩
+  rw [hy] at hg
+  have hm : y*y % 4 = 0 ∨ y*y % 4 = 1 := by
+    rw [Nat.mul_mod]
+    have ht : y % 4 < 4 := Nat.mod_lt _ (by decide)
+    interval_cases y % 4 <;> decide
+  omega
+
+theorem mersenneObstruction {u a q : ℕ} (hu : 0 < u)
+    (hs : IsSquare ((2^(a+1)-1) * σ 1 u)) (hq : q.Prime)
+    (hd : q ∣ 2^(a+1)-1) (h2 : ¬q^2 ∣ 2^(a+1)-1) :
+    ¬ (σ 0 u).Coprime (q*(q-1)) := by
+  obtain ⟨x,hx⟩ := hs
+  have hqx : q ∣ x := by
+    have h := dvd_mul_of_dvd_left hd (σ 1 u)
+    rw [hx] at h
+    exact (hq.dvd_mul.mp h).elim id id
+  obtain ⟨y,hy⟩ := hd
+  have ht := Nat.mul_dvd_mul hqx hqx
+  rw [← hx,hy,mul_assoc] at ht
+  have h' := Nat.dvd_of_mul_dvd_mul_left hq.pos ht
+  intro hc
+  rcases hq.dvd_mul.mp h' with h|h
+  · exact h2 (by rw [hy,pow_two];exact Nat.mul_dvd_mul (dvd_refl _) h)
+  exact avoidSigma hq hu hc h
+
+theorem odd77 {n : ℕ} (hn : 0 < n) (hk : σ 0 n = 77)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2)) :
+    Odd n := by
+  have hs := squareOfOddTau (show Odd (σ 0 n) by rw [hk];decide)
+  rw [prod_divisors_sq] at he
+  have hh := (squareBase hn hs he).1
+  obtain ⟨a,u,hu,hx⟩ := Nat.exists_eq_two_pow_mul_odd hn.ne'
+  by_cases ha : a = 0
+  · simpa [hx,ha] using hu
+  have hu0 : 0 < u := Nat.pos_of_ne_zero (by intro h;rw [h] at hu;simp at hu)
+  have hc : (2^a).Coprime u := (Nat.coprime_two_left.mpr hu).pow_left _
+  rw [hx,isMultiplicative_sigma.map_mul_of_coprime hc] at hk hh
+  rw [sigma_zero_apply_prime_pow Nat.prime_two] at hk
+  have hu1 : 1 < σ 0 u := by
+    have hpos := sigma_pos 0 u hu0.ne'
+    by_contra! h
+    rw [(sigma_eq_one_iff _ _).mp (show σ 0 u=1 by omega)] at hh
+    exact evenNonsquare (Nat.pos_of_ne_zero ha) (by simpa using hh)
+  have hpair : (a=6 ∧ σ 0 u=11) ∨ (a=10 ∧ σ 0 u=7) := by
+    have hl := Nat.mul_le_mul_left (a+1) (show 2 ≤ σ 0 u from hu1)
+    have hbound : a ≤ 37 := by omega
+    interval_cases a <;> omega
+  rw [sigma_two_pow] at hh
+  rcases hpair with ⟨rfl,ht⟩|⟨rfl,ht⟩
+  · exact (mersenneObstruction hu0 hh (by decide : Nat.Prime 127) (by decide)
+      (by decide) (by rw [ht];decide)).elim
+  exact (mersenneObstruction hu0 hh (by decide : Nat.Prime 23) (by decide)
+    (by decide) (by rw [ht];decide)).elim
+
+theorem evenMinimum {n : ℕ} (hn : 0 < n) (hs : IsSquare n) (hev : Even n)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2)) :
+    91 ≤ σ 0 n := by
+  have h77 := squareMinimum hn hs he
+  have ho : Odd (σ 0 n) := by
+    obtain ⟨x,rfl⟩ := hs
+    rw [← pow_two]
+    exact (oddSigmaSquare (show x ≠ 0 by intro h;simp [h] at hn)).1
+  by_contra! h
+  have hcases : σ 0 n = 77 ∨ σ 0 n = 85 ∨ (σ 0 n).Prime ∨ 3 ∣ σ 0 n ∨ 2 ∣ σ 0 n := by
+    interval_cases σ 0 n <;> decide
+  rcases hcases with h|h|hp|h3|h2
+  · exact Nat.not_even_iff_odd.mpr (odd77 hn h he) hev
+  · have ht : ∀ d : ℕ, d ∣ σ 0 n → d % 4 = 1 ∧ d % 5 ≠ 4 := by
+      intro d hd
+      rw [h] at hd
+      have h' := Nat.le_of_dvd (by decide) hd
+      interval_cases d <;> omega
+    obtain ⟨d,hd,hm⟩ := fourthFive hn (by omega) (fourthOfCount (fun d hd => (ht d hd).1)) he
+    exact (ht d hd).2 hm
+  · exact noOddPrimePower hn hp ho (by decide : 0 < 1) (by rw [pow_one]) he
+  · have h6 : 3*(3-1) ∣ (2*σ 0 n)^1 := by rw [pow_one];omega
+    apply forbidPrime hn (by decide : Nat.Prime 3) h6 he
+    obtain ⟨v,hv⟩ := ho
+    have hh : 2^(σ 0 n+1) % 3 = 1 := by
+      rw [hv,show 2*v+1+1 = 2*(v+1) by omega,pow_mul,Nat.pow_mod]
+      norm_num
+    omega
+  exact Nat.not_even_iff_odd.mpr ho (even_iff_two_dvd.mpr h2)
+
+/-- For odd divisor count both bases are squares. The count is at least
+77, or at least 91 for an even input. It must also pass the prime tests. -/
 def H1 : Prop :=
   ∀ x y k : ℕ, 0 < x → Odd y → σ 1 (x^2) = y^2 → σ 0 (x^2) = k → ¬ 3 ∣ k →
     (∀ q r : ℕ, q.Prime → Odd q → 0 < r → k ≠ q^r) →
     (∀ q : ℕ, q.Prime → Odd q → q-1 ∣ 2*k → q ∣ k → q ∣ 2^k-1) →
+    77 ≤ k → (Even (x^2) → 91 ≤ k) →
+    (5 ∣ k → (∃ z : ℕ, x^2=z^4) → ∃ d : ℕ, d ∣ k ∧ d % 5 = 4) →
+    (∀ q e : ℕ, q.Prime → q*(q-1) ∣ (2*k)^e → ¬ q ∣ 2^(k+1)-1) →
     σ 1 (y^(2*k)) ≠ (2^(k+1)-1) * σ 1 (x^(2*k))
 
 /-- When halving the divisor count leaves an odd count, the reduced
@@ -2133,13 +2523,18 @@ theorem main : H1 → H2 → H3 → H4 → type_of% @OMA.S_mse_1402023.main := b
       fun q r hq ho hr h => noOddPrimePower hn' hq ho hr h horig
     have hct : ∀ q : ℕ, q.Prime → Odd q → q-1 ∣ 2*σ 0 n → q ∣ σ 0 n → q ∣ 2^σ 0 n-1 :=
       fun q hq ho hd hk => squareCountTest hn' hq ho hs hd hk horig
+    have h77 := squareMinimum hn' hs horig
+    have h91 : Even n → 91 ≤ σ 0 n := fun hv => evenMinimum hn' hs hv horig
+    have h5 := fun hk ht => fourthFive hn' hk ht horig
+    have hfp : ∀ q e : ℕ, q.Prime → q*(q-1) ∣ (2*σ 0 n)^e → ¬ q ∣ 2^(σ 0 n+1)-1 :=
+      fun q e hq hd => forbidPrime hn' hq hd horig
     obtain ⟨x, rfl⟩ := hs
-    rw [← pow_two x] at hn' he hy h3 hpp hct
+    rw [← pow_two x] at hn' he hy h3 hpp hct h77 h91 h5 hfp
     rw [← pow_two y] at hy
     have hx : 0 < x := Nat.pos_of_ne_zero (by intro h; simp [h] at hn')
     have hyo := (oddSigmaSquare hx.ne').2
     rw [hy, Nat.odd_pow_iff (by decide : (2 : ℕ) ≠ 0)] at hyo
     rw [hy, ← pow_mul, ← pow_mul] at he
-    exact (h₁ x y _ hx hyo hy rfl h3 hpp hct he).elim
+    exact (h₁ x y _ hx hyo hy rfl h3 hpp hct h77 h91 h5 hfp he).elim
 
 end OMA.R_mse_1402023_R2
