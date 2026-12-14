@@ -1,4 +1,7 @@
 import OMAStatements.S_mse_1402023
+import Mathlib.FieldTheory.Finite.Basic
+import Mathlib.Tactic.FieldSimp
+import Mathlib.Tactic.GCongr
 
 /-! Separate the divisor identity by the two-part of the divisor count.
     The normalization and oddness argument are adapted from the first
@@ -8,7 +11,11 @@ import OMAStatements.S_mse_1402023
     into two equal-length geometric sums. Thus the smaller input m
     has exactly half the original divisor count. It is a square
     precisely in the second branch. No gap condition is used to
-    infer the shape of m. -/
+    infer the shape of m.
+
+    The four cases also use obstructions from the prime factors of the
+    divisor count, a comparison of divisor sums on coprime factors, and
+    an integer interval for the totient of a Mersenne number. -/
 
 -- Credit: @kimihiro64
 -- Uses: #593690
@@ -387,9 +394,1633 @@ theorem powTwoOdd {u b k : ℕ} (hu : Odd u) :
   rw [mul_pow, isMultiplicative_sigma.map_mul_of_coprime ((hc.pow_left b).pow _ _),
     ← pow_mul, sigma_two_pow]
 
-/-- With odd divisor count, both bases must be squares and the count avoids 3. -/
+/- Divisor sums modulo prime squares and the abundance margin. -/
+
+theorem geomDvd (p k m : ℕ) (hd : k ∣ m) :
+    (∑ j ∈ Finset.range k, p^j) ∣ ∑ j ∈ Finset.range m, p^j := by
+  obtain ⟨a,rfl⟩ := hd
+  induction a with
+  | zero => simp
+  | succ a ih =>
+    rw [Nat.mul_succ, Finset.sum_range_add]
+    simp_rw [pow_add p (k*a)]
+    rw [← Finset.mul_sum]
+    exact dvd_add ih (dvd_mul_left _ _)
+
+theorem blockSum (p t m : ℕ) :
+    (∑ i ∈ Finset.range (t*m), p^i) =
+      (∑ i ∈ Finset.range m, (p^t)^i) * (∑ i ∈ Finset.range t, p^i) := by
+  induction m with
+  | zero => simp
+  | succ m ih =>
+    rw [Nat.mul_succ, Finset.sum_range_add, ih, Finset.sum_range_succ (fun i => (p^t)^i)]
+    simp_rw [pow_add p (t*m)]
+    rw [← Finset.mul_sum, add_mul, pow_mul]
+
+theorem shortBlock {p q : ℕ} [Fact q.Prime] (hp : ¬ q ∣ p) :
+    q ∣ ∑ i ∈ Finset.range q, (p^(q-1))^i := by
+  have hn : (p : ZMod q) ≠ 0 := fun h => hp ((ZMod.natCast_eq_zero_iff _ _).mp h)
+  rw [← ZMod.natCast_eq_zero_iff,Nat.cast_sum]
+  simp [ZMod.pow_card_sub_one_eq_one hn]
+
+theorem longBlock {p q k : ℕ} [Fact q.Prime] (hp : ¬ q ∣ p) (hk : q^2*(q-1) ∣ k) :
+    q^2 ∣ ∑ i ∈ Finset.range k, p^i := by
+  apply dvd_trans _ (geomDvd p _ _ hk)
+  rw [mul_comm,blockSum, pow_two q,blockSum]
+  have hn : ¬q ∣ p^q := by
+    intro h
+    exact hp ((Fact.out : q.Prime).dvd_of_dvd_pow h)
+  have hu := shortBlock hp
+  have hv := shortBlock hn
+  rw [← pow_mul,mul_comm q (q-1),pow_mul] at hv
+  exact dvd_mul_of_dvd_left (Nat.mul_dvd_mul hv hu) _
+
+theorem primeOff {p q k : ℕ} [Fact q.Prime] (hp : p.Prime) (hd : ¬ q ∣ p)
+    (hk : q^2*(q-1) ∣ k) :
+    (σ 1 (p^k) : ZMod (q^2)) = 1 := by
+  have h := (ZMod.natCast_eq_zero_iff _ _).mpr (longBlock hd hk)
+  rw [sigma_one_apply_prime_pow hp, Finset.sum_range_succ', pow_zero]
+  simp_rw [pow_succ]
+  rw [← Finset.sum_mul, Nat.cast_add, Nat.cast_mul, h, zero_mul,Nat.cast_one,zero_add]
+
+theorem primeOn {q k : ℕ} (hq : q.Prime) (hk : 1 ≤ k) :
+    (σ 1 (q^k) : ZMod (q^2)) = 1+q := by
+  obtain ⟨m,hm⟩ := Nat.exists_eq_add_of_le hk
+  rw [sigma_one_apply_prime_pow hq,show k+1 = 2+m by omega,Finset.sum_range_add]
+  simp_rw [pow_add q 2]
+  rw [← Finset.mul_sum,Nat.cast_add,Nat.cast_mul,
+    (ZMod.natCast_eq_zero_iff _ _).mpr (dvd_refl (q^2))]
+  norm_num [Finset.sum_range_succ]
+
+theorem mark {q k n : ℕ} [hq : Fact q.Prime] (hn : 0 < n)
+    (hk0 : 0 < k) (hk : q^2*(q-1) ∣ k) :
+    (σ 1 (n^k) : ZMod (q^2)) = if q ∣ n then 1+(q:ZMod (q^2)) else 1 := by
+  induction n using Nat.recOnPrimeCoprime with
+  | zero => omega
+  | prime_pow p a hp =>
+    by_cases ha : a = 0
+    · have h := hq.out.not_dvd_one
+      simp [ha,h]
+    rw [← pow_mul]
+    by_cases hd : q ∣ p
+    · have he := (Nat.prime_dvd_prime_iff_eq hq.out hp).mp hd
+      subst p
+      rw [if_pos (dvd_pow_self q ha)]
+      exact primeOn (k:=a*k) hq.out (Nat.succ_le_of_lt (by positivity))
+    rw [if_neg (show ¬q ∣ p^a from fun h => hd (hq.out.dvd_of_dvd_pow h))]
+    exact primeOff hp hd (dvd_mul_of_dvd_right hk a)
+  | coprime a b ha hb hc ia ib =>
+    rw [mul_pow,isMultiplicative_sigma.map_mul_of_coprime (hc.pow _ _),
+      Nat.cast_mul,ia (by omega),ib (by omega)]
+    simp only [hq.out.dvd_mul]
+    by_cases h : q ∣ a
+    · have h' := hq.out.coprime_iff_not_dvd.mp (hc.of_dvd_left h)
+      simp [h,h']
+    simp [h]
+
+theorem supportTest {n q k : ℕ} (hq : q.Prime) (ho : Odd q) (hn : 0 < n)
+    (hk : q^2*(q-1) ∣ k) (hk0 : 0 < k)
+    (he : σ 1 (σ 1 n ^ k) = (2^(k+1)-1)*σ 1 (n^k)) :
+    q ∣ σ 1 n ↔ q ∣ n := by
+  let _ : Fact q.Prime := ⟨hq⟩
+  have h2 : ¬ q ∣ 2 := by
+    intro hd
+    have h := (Nat.prime_dvd_prime_iff_eq hq Nat.prime_two).mp hd
+    rw [h,Nat.odd_iff] at ho
+    contradiction
+  have hM : σ 1 (2 ^ k) = 2^(k+1)-1 := by
+    rw [sigma_one_apply_prime_pow Nat.prime_two]
+    have h := geom_sum_mul_add (1 : ℕ) (k+1)
+    simp only [Nat.reduceAdd,mul_one] at h
+    omega
+  rw [← hM] at he
+  have hh := congrArg (fun v : ℕ => (v : ZMod (q^2))) he
+  change (σ 1 (σ 1 n ^ k) : ZMod (q^2)) = ↑(σ 1 (2^k)*σ 1 (n^k)) at hh
+  rw [Nat.cast_mul, mark (sigma_pos 1 n hn.ne') hk0 hk,
+    primeOff Nat.prime_two h2 hk, mark hn hk0 hk,one_mul] at hh
+  have hne : (q : ZMod (q^2)) ≠ 0 := by
+    rw [Ne, ZMod.natCast_eq_zero_iff]
+    intro h
+    have hle := Nat.le_of_dvd hq.pos h
+    rw [pow_two] at hle
+    exact (lt_of_eq_of_lt (mul_one q).symm (Nat.mul_lt_mul_of_pos_left hq.one_lt hq.pos)).not_ge hle
+  by_cases h : q ∣ σ 1 n <;> by_cases h' : q ∣ n <;> simp [h,h',hne] at hh ⊢
+
+theorem geoUpper {p : ℕ} (hp : p.Prime) (e : ℕ) :
+    σ 1 (p^e)*(p-1) ≤ p^e*p := by
+  have hh := geom_sum_mul_add (p-1) (e+1)
+  rw [Nat.sub_add_cancel hp.one_lt.le, pow_succ] at hh
+  rw [sigma_one_apply_prime_pow hp]
+  omega
+
+theorem geoLower {p : ℕ} (hp : p.Prime) {e : ℕ} (he : e ≠ 0) :
+    p^e*(p+1) ≤ σ 1 (p^e)*p := by
+  obtain ⟨a,rfl⟩ := Nat.exists_eq_succ_of_ne_zero he
+  rw [sigma_one_apply_prime_pow hp, Finset.sum_range_succ, Finset.sum_range_succ,
+    pow_succ p a, add_mul, add_mul, mul_add, mul_one]
+  omega
+
+theorem factorBound (n k : ℕ) (hn : 0 < n) :
+    σ 1 (n^k)*n*(∏ p ∈ n.primeFactors, (p-1)*(p+1)) ≤
+      σ 1 n*n^k*(∏ p ∈ n.primeFactors, p^2) := by
+  induction n using Nat.recOnPrimeCoprime with
+  | zero => omega
+  | prime_pow p e hp =>
+    by_cases he : e = 0
+    · simp [he]
+    rw [Nat.primeFactors_prime_pow he hp, Finset.prod_singleton, Finset.prod_singleton,
+      ← pow_mul]
+    calc
+      _ = (σ 1 (p^(e*k))*(p-1))*(p^e*(p+1)) := by ring
+      _ ≤ _ := (Nat.mul_le_mul (geoUpper hp _) (geoLower hp he)).trans (le_of_eq (by ring))
+  | coprime a b ha hb hc ia ib =>
+    rw [Nat.primeFactors_mul (by omega : a ≠ 0) (by omega : b ≠ 0),
+      Finset.prod_union hc.disjoint_primeFactors, Finset.prod_union hc.disjoint_primeFactors,
+      mul_pow, isMultiplicative_sigma.map_mul_of_coprime (hc.pow _ _),
+      isMultiplicative_sigma.map_mul_of_coprime hc]
+    have h := Nat.mul_le_mul (ia (by omega)) (ib (by omega))
+    ring_nf at h ⊢
+    exact h
+
+private theorem sigma_mul_ge (n m : ℕ) (hn : n ≠ 0) (hm : m ≠ 0) :
+    m * σ 1 n ≤ σ 1 (n * m) := by
+  let e : ℕ ↪ ℕ := ⟨(m * ·), fun _ _ h => Nat.eq_of_mul_eq_mul_left (Nat.pos_of_ne_zero hm) h⟩
+  have hsubset : n.divisors.map e ⊆ (n * m).divisors := by
+    intro a ha
+    obtain ⟨d, hd, rfl⟩ := Finset.mem_map.mp ha
+    refine Nat.mem_divisors.mpr ⟨?_, mul_ne_zero hn hm⟩
+    rw [mul_comm n m]
+    exact Nat.mul_dvd_mul_left m (Nat.dvd_of_mem_divisors hd)
+  calc
+    m * σ 1 n = ∑ d ∈ n.divisors.map e, d := by
+      simp only [sigma_one_apply, Finset.mul_sum, Finset.sum_map]
+      rfl
+    _ ≤ σ 1 (n * m) := by
+      rw [sigma_one_apply]
+      exact Finset.sum_le_sum_of_subset hsubset
+
+theorem secondOrder (n t d : ℕ) (hd : 2 ≤ d) :
+    (2*n+d*t)^2*n^d ≤ 4*n^2*(n+t)^d := by
+  induction d, hd using Nat.le_induction with
+  | base => exact le_of_eq (by ring)
+  | succ d hd ih =>
+    have h : n ≤ (2*n+d*t)*d := by
+      exact (show n ≤ 2*n+d*t by omega).trans (Nat.le_mul_of_pos_right _ (by omega))
+    have hinc : (2*n+(d+1)*t)^2*n ≤ (2*n+d*t)^2*(n+t) := by
+      have hh := Nat.mul_le_mul_right (t^2) h
+      nlinarith only [hh]
+    calc
+      _ = (2*n+(d+1)*t)^2*n*n^d := by ring
+      _ ≤ (2*n+d*t)^2*(n+t)*n^d := Nat.mul_le_mul_right _ hinc
+      _ = (2*n+d*t)^2*n^d*(n+t) := by ring
+      _ ≤ _ := (Nat.mul_le_mul_right _ ih).trans (le_of_eq (by ring))
+
+theorem stepFactor {b p : ℕ} (hb : 3 ≤ b) (hp : b ≤ p) :
+    (4*b-5)*p^2*(4*(p+2)-3) ≤ (4*b-3)*((p-1)*(p+1))*(4*(p+2)-5) := by
+  obtain ⟨a,rfl⟩ := Nat.exists_eq_add_of_le hb
+  obtain ⟨c,rfl⟩ := Nat.exists_eq_add_of_le hp
+  rw [show 4*(3+a)-5 = 7+4*a by omega, show 4*(3+a)-3 = 9+4*a by omega,
+      show 3+a+c-1 = 2+a+c by omega,
+      show 4*(3+a+c+2)-3 = 17+4*a+4*c by omega,
+      show 4*(3+a+c+2)-5 = 15+4*a+4*c by omega]
+  ring_nf
+  omega
+
+theorem oddTail (s : Finset ℕ) (b : ℕ) (hb : 3 ≤ b)
+    (hs : ∀ p ∈ s, b ≤ p ∧ Odd p) :
+    (4*b-5)*(∏ p ∈ s, p^2) ≤ (4*b-3)*(∏ p ∈ s, (p-1)*(p+1)) := by
+  induction s using Finset.strongInductionOn generalizing b with
+  | _ s ih =>
+    by_cases ne : s.Nonempty
+    · let p := s.min' ne
+      have hp : p ∈ s := s.min'_mem ne
+      obtain ⟨hbp,hop⟩ := hs p hp
+      have hm : ∀ q ∈ s.erase p, p+2 ≤ q ∧ Odd q := by
+        intro q hq
+        obtain ⟨hn,hmem⟩ := Finset.mem_erase.mp hq
+        have hle : p ≤ q := s.min'_le q hmem
+        have hodd := (hs q hmem).2
+        refine ⟨?_,hodd⟩
+        rw [Nat.odd_iff] at hodd hop
+        omega
+      have h := ih _ (Finset.erase_ssubset hp) (p+2) (by omega) hm
+      rw [← Finset.mul_prod_erase s (fun p => p^2) hp,
+        ← Finset.mul_prod_erase s (fun p => (p-1)*(p+1)) hp]
+      apply Nat.le_of_mul_le_mul_left _ (by omega : 0 < 4*(p+2)-5)
+      calc
+        _ = (4*b-5)*p^2*((4*(p+2)-5)*∏ q ∈ s.erase p, q^2) := by ring
+        _ ≤ _ := (Nat.mul_le_mul_left _ h).trans (le_trans (le_of_eq (by
+          rw [← mul_assoc])) ((Nat.mul_le_mul_right _ (stepFactor hb hbp)).trans
+            (le_of_eq (by ring))))
+    · rw [Finset.not_nonempty_iff_eq_empty.mp ne]
+      simp
+      omega
+
+theorem allTail (n : ℕ) :
+    7*(∏ p ∈ n.primeFactors, p^2) ≤ 12*(∏ p ∈ n.primeFactors, (p-1)*(p+1)) := by
+  have hs : ∀ p ∈ n.primeFactors.erase 2, 3 ≤ p ∧ Odd p := by
+    intro p h
+    obtain ⟨hne,hm⟩ := Finset.mem_erase.mp h
+    have hp := Nat.prime_of_mem_primeFactors hm
+    have := hp.two_le
+    exact ⟨by omega, Nat.odd_iff.mpr (hp.eq_two_or_odd.resolve_left hne)⟩
+  have ht := oddTail _ 3 le_rfl hs
+  norm_num at ht
+  by_cases h : 2 ∈ n.primeFactors
+  · rw [← Finset.mul_prod_erase _ (fun p => p^2) h,
+        ← Finset.mul_prod_erase _ (fun p => (p-1)*(p+1)) h]
+    norm_num
+    omega
+  · rw [Finset.erase_eq_of_notMem h] at ht
+    omega
+
+theorem allBound (n k : ℕ) (hn : 0 < n) :
+    7*σ 1 (n^k)*n ≤ 12*σ 1 n*n^k := by
+  have h := factorBound n k hn
+  have ht := allTail n
+  have hpos : 0 < ∏ p ∈ n.primeFactors, p^2 :=
+    Finset.prod_pos fun p h => pow_pos (Nat.prime_of_mem_primeFactors h).pos _
+  apply Nat.le_of_mul_le_mul_right _ hpos
+  calc
+    _ = (σ 1 (n^k)*n)*(7*∏ p ∈ n.primeFactors, p^2) := by ring
+    _ ≤ (σ 1 (n^k)*n)*(12*∏ p ∈ n.primeFactors, (p-1)*(p+1)) :=
+      Nat.mul_le_mul_left _ ht
+    _ = 12*(σ 1 (n^k)*n*∏ p ∈ n.primeFactors, (p-1)*(p+1)) := by ring
+    _ ≤ _ := (Nat.mul_le_mul_left 12 h).trans (le_of_eq (by ring))
+
+theorem allMargin {n t d : ℕ} (hn : 0 < n)
+    (hd : 2 ≤ d) (hk : σ 0 n = d+1) (hs : σ 1 n = 2*n+t)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (n^σ 0 n)) :
+    d*t < 7*n := by
+  have hp := sigma_pos 1 n hn.ne'
+  have hb := allBound n (d+1) hn
+  have hh := sigma_mul_ge 1 ((σ 1 n)^(d+1)) (by decide) (by positivity)
+  simp at hh
+  rw [hk] at he
+  rw [he] at hh
+  have hle : (σ 1 n)^d ≤ 7*(2*n)^d := by
+    apply Nat.le_of_mul_le_mul_right _ (by positivity : 0 < 7*σ 1 n*n)
+    calc
+      _ = 7*(σ 1 n)^(d+1)*n := by rw [pow_succ];ring
+      _ ≤ 7*(2^(d+1+1)*σ 1 (n^(d+1)))*n := Nat.mul_le_mul_right _
+        (Nat.mul_le_mul_left _ (hh.trans (Nat.mul_le_mul_right _ (Nat.sub_le _ _))))
+      _ = 2^(d+1+1)*(7*σ 1 (n^(d+1))*n) := by ring
+      _ ≤ 2^(d+1+1)*(12*σ 1 n*n^(d+1)) := Nat.mul_le_mul_left _ hb
+      _ = 48*(2*n)^d*σ 1 n*n := by rw [pow_succ 2,pow_succ 2,pow_succ n,mul_pow];ring
+      _ ≤ _ := by nlinarith only [show 0 ≤ (2*n)^d*σ 1 n*n by positivity]
+  rw [hs] at hle
+  have h := (secondOrder (2*n) t d hd).trans (Nat.mul_le_mul_left _ hle)
+  have hl : (2*(2*n)+d*t)^2 ≤ 112*n^2 :=
+    Nat.le_of_mul_le_mul_right (h.trans (le_of_eq (by ring))) (by positivity : 0 < (2*n)^d)
+  by_contra! hge
+  have hl' := Nat.pow_le_pow_left (by omega : 11*n ≤ 2*(2*n)+d*t) 2
+  nlinarith only [hl,hl',show 0 < n^2 by positivity]
+
+theorem forceLarge {a n q : ℕ} (hn : 0 < n) (hq : q.Prime) (ho : Odd q)
+    (ha : 2^a ∣ n) (hd : q ∣ n) (hbig : q+1 ≤ 2^a)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (n^σ 0 n)) :
+    σ 0 n ≤ 7*q := by
+  have hc : Nat.Coprime 2 q := by
+    rw [Nat.prime_two.coprime_iff_not_dvd, ← even_iff_two_dvd, Nat.not_even_iff_odd]
+    exact ho
+  have hdiv := (hc.pow_left a).mul_dvd_of_dvd_of_dvd ha hd
+  obtain ⟨m,hm⟩ := hdiv
+  have hp := hq.pos
+  have hm0 : 0 < m := by
+    by_contra! h
+    have : m = 0 := by omega
+    simp [this] at hm;omega
+  have hprime : σ 1 q = q+1 := by
+    have hg : σ 1 (q^1) = ∑ i ∈ Finset.range (1+1), q^i := sigma_one_apply_prime_pow hq
+    simpa [Finset.sum_range_succ,add_comm] using hg
+  have hh := sigma_mul_ge ((2:ℕ)^a*q) m (by positivity) hm0.ne'
+  rw [← hm,isMultiplicative_sigma.map_mul_of_coprime (hc.pow_left a),
+    sigma_two_pow,hprime] at hh
+  have hpow : 2^(a+1)-1+1 = 2*2^a := by rw [pow_succ];omega
+  have hq1 : (2*q+1)*2^a ≤ (2^(a+1)-1)*(q+1) := by
+    nlinarith only [congrArg (fun z : ℕ => z*(q+1)) hpow,hbig]
+  have hlow : 2*n+2^a*m ≤ σ 1 n := by
+    apply le_trans _ hh
+    rw [hm]
+    exact (le_of_eq (by ring : 2*(2^a*q*m)+2^a*m=m*((2*q+1)*2^a))).trans (Nat.mul_le_mul_left _ hq1)
+  by_contra! h
+  have hq2 := hq.two_le
+  obtain ⟨t,ht⟩ := Nat.exists_eq_add_of_le (by omega : 2*n ≤ σ 1 n)
+  have hx := allMargin hn (d:=σ 0 n-1) (by omega) (by omega) ht he
+  have hj := Nat.mul_le_mul (by omega : 7*q ≤ σ 0 n-1) (by omega : 2^a*m ≤ t)
+  exact hx.not_ge (le_trans (le_of_eq (by rw [hm];ring)) hj)
+
+theorem evenMarks {n : ℕ} (hn : 0 < n) (hev : Even n) (h4 : 4 ∣ σ 0 n)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (n^σ 0 n)) :
+    2^3 ∣ n ∧ 15 ∣ σ 1 n := by
+  have ho := ((oppositeFour hn he h4).resolve_left
+    (fun h => Nat.not_even_iff_odd.mpr h.1 hev)).2
+  obtain ⟨a,u,hu,_,hx⟩ := evenMultFour hn ho h4
+  have hc : (2 : ℕ).Coprime u := by
+    rw [Nat.prime_two.coprime_iff_not_dvd, ← even_iff_two_dvd, Nat.not_even_iff_odd]
+    exact hu
+  rw [hx,isMultiplicative_sigma.map_mul_of_coprime (hc.pow_left _)]
+  constructor
+  · exact dvd_mul_of_dvd_left (pow_dvd_pow 2 (by omega)) _
+  apply dvd_mul_of_dvd_left
+  rw [sigma_one_apply_prime_pow Nat.prime_two]
+  have h : 4 ∣ 4*a+3+1 := by omega
+  exact (show 15 ∣ (∑ i ∈ Finset.range 4, (2:ℕ)^i) by
+    norm_num [Finset.sum_range_succ]).trans (geomDvd 2 4 _ h)
+
+theorem evenRestriction {n : ℕ} (hn : 0 < n) (hev : Even n) (h4 : 4 ∣ σ 0 n)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (n^σ 0 n)) :
+    ¬9 ∣ σ 0 n ∧ ¬25 ∣ σ 0 n := by
+  obtain ⟨h8,h15⟩ := evenMarks hn hev h4 he
+  have hk := sigma_pos 0 n hn.ne'
+  constructor
+  · intro h9
+    have h := supportTest (q:=3) (by decide) (by decide) hn (by norm_num;omega) hk he
+    have hd := h.mp (show 3 ∣ σ 1 n by omega)
+    have hq := forceLarge hn (by decide : Nat.Prime 3) (by decide) h8 hd (by decide) he
+    omega
+  · intro h25
+    have h := supportTest (q:=5) (by decide) (by decide) hn (by norm_num;omega) hk he
+    have hd := h.mp (show 5 ∣ σ 1 n by omega)
+    have hq := forceLarge hn (by decide : Nat.Prime 5) (by decide) h8 hd (by decide) he
+    omega
+
+/- Odd divisor counts and the Frobenius obstruction. -/
+
+theorem avoidRow {p q t : ℕ} (hq : q.Prime) (ht : 0 < t)
+    (hcop : t.Coprime (q * (q-1))) : ¬ q ∣ ∑ j ∈ Finset.range t, p ^ j := by
+  let _ : Fact q.Prime := ⟨hq⟩
+  intro hd
+  have hz : (∑ j ∈ Finset.range t, (p : ZMod q) ^ j) = 0 := by
+    have h := (ZMod.natCast_eq_zero_iff (∑ j ∈ Finset.range t, p ^ j) q).mpr hd
+    simpa only [Nat.cast_sum, Nat.cast_pow] using h
+  have hp : (p : ZMod q) ^ t = 1 := by
+    have hh := geom_sum_mul (p : ZMod q) t
+    rw [hz, zero_mul] at hh
+    exact sub_eq_zero.mp hh.symm
+  have hu : (p : ZMod q) ≠ 0 := by
+    intro h
+    rw [h, zero_pow ht.ne'] at hp
+    exact zero_ne_one hp
+  have hf := ZMod.pow_card_sub_one_eq_one hu
+  have hord : orderOf (p : ZMod q) ∣ Nat.gcd t (q-1) :=
+    Nat.dvd_gcd (orderOf_dvd_of_pow_eq_one hp) (orderOf_dvd_of_pow_eq_one hf)
+  rw [(Nat.Coprime.of_dvd_right (dvd_mul_left _ _) hcop).gcd_eq_one] at hord
+  have hp1 := orderOf_eq_one_iff.mp (Nat.eq_one_of_dvd_one hord)
+  rw [hp1] at hz
+  have htq : q ∣ t := (ZMod.natCast_eq_zero_iff t q).mp (by simpa using hz)
+  exact (hq.coprime_iff_not_dvd.mp (Nat.Coprime.of_dvd_right (dvd_mul_right _ _) hcop).symm) htq
+
+theorem avoidSigma {m q : ℕ} (hq : q.Prime) (hm : 0 < m)
+    (ht : (σ 0 m).Coprime (q * (q-1))) : ¬ q ∣ σ 1 m := by
+  induction m using Nat.recOnPrimeCoprime with
+  | zero => omega
+  | prime_pow p e hp =>
+    rw [sigma_zero_apply_prime_pow hp] at ht
+    rw [sigma_one_apply_prime_pow hp]
+    exact avoidRow hq (by omega) ht
+  | coprime a b ha hb h ia ib =>
+    rw [isMultiplicative_sigma.map_mul_of_coprime h] at ht ⊢
+    rw [Nat.coprime_mul_iff_left] at ht
+    intro hdiv
+    exact (hq.dvd_mul.mp hdiv).elim (ia (by omega) ht.1) (ib (by omega) ht.2)
+
+theorem frob {q : ℕ} [Fact q.Prime] (z : ZMod q) (r : ℕ) :
+    z^(q^r) = z := by
+  induction r with
+  | zero => simp
+  | succ r ih => rw [pow_succ, pow_mul, ih, ZMod.pow_card]
+
+theorem rowOne {p q e k : ℕ} [Fact q.Prime] (hp : p.Prime)
+    (hk : q ∣ k) (h : (p : ZMod q)^(e*k+1) = p) :
+    (σ 1 ((p^e)^k) : ZMod q) = 1 := by
+  rw [← pow_mul, sigma_one_apply_prime_pow hp, Nat.cast_sum]
+  simp_rw [Nat.cast_pow]
+  by_cases hp1 : (p : ZMod q) = 1
+  · have hz := (ZMod.natCast_eq_zero_iff k q).mpr hk
+    simp [hp1,hz]
+  · apply mul_right_cancel₀ (sub_ne_zero.mpr hp1)
+    rw [geom_sum_mul, h, one_mul]
+
+theorem sourceOne {n q r : ℕ} [hq : Fact q.Prime] (hn : 0 < n) (hr : 0 < r)
+    (ht : σ 0 n ∣ q^r) :
+    (σ 1 (n^(q^r)) : ZMod q) = 1 := by
+  induction n using Nat.recOnPrimeCoprime with
+  | zero => omega
+  | prime_pow p e hp =>
+    rw [sigma_zero_apply_prime_pow hp] at ht
+    obtain ⟨b, _, hb⟩ := (Nat.dvd_prime_pow hq.out).mp ht
+    apply rowOne hp (dvd_pow_self _ hr.ne')
+    rw [pow_succ, mul_comm e, pow_mul, frob, ← pow_succ, hb, frob]
+  | coprime a b ha hb hc ia ib =>
+    rw [isMultiplicative_sigma.map_mul_of_coprime hc] at ht
+    rw [mul_pow, isMultiplicative_sigma.map_mul_of_coprime (hc.pow _ _),
+      Nat.cast_mul, ia (by omega) (dvd_trans (dvd_mul_right _ _) ht),
+      ib (by omega) (dvd_trans (dvd_mul_left _ _) ht), one_mul]
+
+theorem supportZeroOne {n q r p : ℕ} [hq : Fact q.Prime] (hn : 0 < n)
+    (ht : σ 0 n = q^r) (hp : p.Prime) (hd : p ∣ σ 1 n) :
+    (p : ZMod q) = 0 ∨ (p : ZMod q) = 1 := by
+  have hf : q ∣ p*(p-1) := by
+    by_contra h
+    apply avoidSigma hp hn _ hd
+    rw [ht]
+    exact (hq.out.coprime_iff_not_dvd.mpr h).pow_left _
+  rcases hq.out.dvd_mul.mp hf with h | h
+  · exact Or.inl ((ZMod.natCast_eq_zero_iff p q).mpr h)
+  · have h' := (ZMod.natCast_eq_zero_iff (p-1) q).mpr h
+    rw [Nat.cast_sub hp.one_lt.le, Nat.cast_one] at h'
+    exact Or.inr (sub_eq_zero.mp h')
+
+theorem imageOne {m q r : ℕ} [Fact q.Prime] (hm : 0 < m) (hr : 0 < r)
+    (ht : ∀ p : ℕ, p.Prime → p ∣ m → (p : ZMod q) = 0 ∨ (p : ZMod q) = 1) :
+    (σ 1 (m^(q^r)) : ZMod q) = 1 := by
+  induction m using Nat.recOnPrimeCoprime with
+  | zero => omega
+  | prime_pow p e hp =>
+    by_cases he : e = 0
+    · simp [he]
+    apply rowOne hp (dvd_pow_self _ hr.ne')
+    rcases ht p hp (dvd_pow_self _ he) with h | h <;> simp [h]
+  | coprime a b ha hb hc ia ib =>
+    rw [mul_pow, isMultiplicative_sigma.map_mul_of_coprime (hc.pow _ _), Nat.cast_mul,
+      ia (by omega) (fun p hp hd => ht p hp (dvd_mul_of_dvd_left hd _)),
+      ib (by omega) (fun p hp hd => ht p hp (dvd_mul_of_dvd_right hd _)), one_mul]
+
+theorem noOddPrimePower {n q r : ℕ} (hn : 0 < n) (hq : q.Prime) (ho : Odd q)
+    (hr : 0 < r) (ht : σ 0 n = q^r)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2)) :
+    False := by
+  let _ : Fact q.Prime := ⟨hq⟩
+  have ha := sourceOne hn hr (dvd_of_eq ht)
+  have hb := imageOne (sigma_pos 1 n hn.ne') hr (fun _ => supportZeroOne hn ht)
+  rw [prod_divisors_sq, ht] at he
+  have hh := congrArg (fun z : ℕ => (z : ZMod q)) he
+  change (σ 1 (σ 1 n ^ (q^r)) : ZMod q) = _ at hh
+  have hpos : 1 ≤ (2:ℕ) ^ (q^r+1) := Nat.succ_le_iff.mpr (by positivity)
+  rw [hb, Nat.cast_mul, ha, mul_one, Nat.cast_sub hpos, Nat.cast_one,
+    Nat.cast_pow, Nat.cast_ofNat, pow_succ, frob] at hh
+  have hz : (2 : ZMod q) = 0 := by
+    calc
+      (2 : ZMod q) = (2*2-1)-1 := by ring
+      _ = 0 := sub_eq_zero.mpr hh.symm
+  have hq2 : q ∣ 2 := (ZMod.natCast_eq_zero_iff 2 q).mp (by simpa using hz)
+  have h2 : q = 2 := (Nat.prime_dvd_prime_iff_eq hq Nat.prime_two).mp hq2
+  rw [h2, Nat.odd_iff] at ho
+  contradiction
+
+theorem zeroPeriod {x t k q : ℕ} [Fact q.Prime] (hx : 0 < x)
+    (hd : q - 1 ∣ t*k) (hk : q ∣ k) :
+    (σ 1 ((x^t)^k) : ZMod q) = 1 := by
+  induction x using Nat.recOnPrimeCoprime with
+  | zero => omega
+  | prime_pow p e hp =>
+    rw [← pow_mul p e t]
+    apply rowOne hp hk
+    by_cases h : (p : ZMod q) = 0
+    · simp [h]
+    obtain ⟨b,hb⟩ := hd
+    rw [pow_succ, mul_assoc, hb, mul_comm e, pow_mul, pow_mul, ZMod.pow_card_sub_one_eq_one h]
+    simp
+  | coprime a b ha hb hc ia ib =>
+    rw [mul_pow, mul_pow, isMultiplicative_sigma.map_mul_of_coprime ((hc.pow _ _).pow _ _),
+      Nat.cast_mul, ia (by omega), ib (by omega), one_mul]
+
+theorem commonPowerTest {n x y t q : ℕ} (_hn : 0 < n) (hq : q.Prime) (ho : Odd q)
+    (hx : 0 < x) (hy : 0 < y) (hxn : n = x ^ t) (hys : σ 1 n = y ^ t)
+    (hd : q - 1 ∣ t * σ 0 n) (hk : q ∣ σ 0 n)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2)) :
+    q ∣ 2^(σ 0 n) - 1 := by
+  let _ : Fact q.Prime := ⟨hq⟩
+  have hx1 : (σ 1 (n^σ 0 n) : ZMod q) = 1 := by
+    have hh := zeroPeriod hx hd hk
+    rwa [← hxn] at hh
+  have hy1 := zeroPeriod hy hd hk
+  rw [prod_divisors_sq, hys] at he
+  have hh := congrArg (fun z : ℕ => (z : ZMod q)) he
+  have hpos : 1 ≤ (2:ℕ) ^ (σ 0 n+1) := Nat.succ_le_iff.mpr (by positivity)
+  have hpos' : 1 ≤ (2:ℕ) ^ σ 0 n := Nat.succ_le_iff.mpr (by positivity)
+  change (σ 1 ((y^t)^σ 0 n) : ZMod q) = _ at hh
+  rw [hy1, Nat.cast_mul, hx1, mul_one, Nat.cast_sub hpos, Nat.cast_one,
+    Nat.cast_pow, Nat.cast_ofNat, pow_succ] at hh
+  have h2 : (2 : ZMod q) ≠ 0 := by
+    intro h
+    have hq2 : q ∣ 2 := (ZMod.natCast_eq_zero_iff 2 q).mp (by simpa using h)
+    have heq := (Nat.prime_dvd_prime_iff_eq hq Nat.prime_two).mp hq2
+    rw [heq, Nat.odd_iff] at ho
+    contradiction
+  rw [← ZMod.natCast_eq_zero_iff, Nat.cast_sub hpos', Nat.cast_one, Nat.cast_pow, Nat.cast_ofNat]
+  apply mul_right_cancel₀ h2
+  calc
+    _ = ((2 : ZMod q) ^ σ 0 n * 2 - 1) - 1 := by ring
+    _ = 0 * (2 : ZMod q) := by rw [← hh, sub_self, zero_mul]
+
+theorem squareCountTest {n q : ℕ} (hn : 0 < n) (hq : q.Prime) (ho : Odd q)
+    (hs : IsSquare n) (hd : q - 1 ∣ 2 * σ 0 n) (hk : q ∣ σ 0 n)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2)) :
+    q ∣ 2^(σ 0 n) - 1 := by
+  have hf := he
+  rw [prod_divisors_sq] at hf
+  obtain ⟨y, hy⟩ := (squareBase hn hs hf).1
+  obtain ⟨x, hx⟩ := hs
+  have hx0 : 0 < x := Nat.pos_of_ne_zero (by intro h; rw [hx,h,zero_mul] at hn; omega)
+  have hy0 : 0 < y := by
+    have hpos := sigma_pos 1 n hn.ne'
+    exact Nat.pos_of_ne_zero (by intro h; rw [hy,h,zero_mul] at hpos; omega)
+  exact commonPowerTest hn hq ho hx0 hy0 (by rwa [pow_two]) (by rwa [pow_two]) hd hk he
+
+/- The divisor sum cannot have singleton prime support. -/
+
+theorem doubleSum {R : Type} [CommRing R] (z : R) (hz : z^2 = 0) (k : ℕ) :
+    (1+z)^k = 1 + k*z ∧
+    2*(∑ j ∈ Finset.range k, (1+z)^j) = 2*k + k*(k-1)*z := by
+  induction k with
+  | zero => simp
+  | succ k ih =>
+    rw [pow_succ, Finset.sum_range_succ, mul_add (2 : R), ih.2, ih.1, Nat.cast_succ]
+    constructor
+    · calc
+        _ = 1 + ((k : R)+1)*z + k*z^2 := by ring
+        _ = _ := by rw [hz]; ring
+    · ring
+
+theorem rowNotSquared {p q : ℕ} (hp : p.Prime) (hq : q.Prime) (ho : Odd q) :
+    ¬ q^2 ∣ ∑ j ∈ Finset.range q, p^j := by
+  intro h
+  let _ : Fact q.Prime := ⟨hq⟩
+  have hh := (ZMod.natCast_eq_zero_iff _ q).mpr (dvd_trans (dvd_pow_self q (by decide : 2 ≠ 0)) h)
+  simp only [Nat.cast_sum,Nat.cast_pow] at hh
+  have hg := geom_sum_mul (p : ZMod q) q
+  rw [hh,zero_mul,ZMod.pow_card] at hg
+  have hd : q ∣ p-1 := by
+    rw [← ZMod.natCast_eq_zero_iff, Nat.cast_sub hp.one_lt.le, Nat.cast_one]
+    exact hg.symm
+  let z := ((p-1:ℕ) : ZMod (q^2))
+  have hz : z^2 = 0 := by
+    unfold z
+    rw [← Nat.cast_pow, ZMod.natCast_eq_zero_iff]
+    exact pow_dvd_pow_of_dvd hd _
+  have h1 : 1+z = (p : ZMod (q^2)) := by
+    unfold z
+    rw [Nat.cast_sub hp.one_lt.le, Nat.cast_one]
+    ring
+  have hm : (q : ZMod (q^2))*z = 0 := by
+    unfold z
+    rw [← Nat.cast_mul, ZMod.natCast_eq_zero_iff, pow_two]
+    exact Nat.mul_dvd_mul_left q hd
+  have hS := (doubleSum z hz q).2
+  have hsum := (ZMod.natCast_eq_zero_iff _ (q^2)).mpr h
+  simp only [Nat.cast_sum,Nat.cast_pow] at hsum
+  rw [h1,hsum,mul_zero,mul_right_comm (q : ZMod (q^2)) _ z,hm,zero_mul,add_zero] at hS
+  have h2 : q^2 ∣ 2*q := by
+    rw [← ZMod.natCast_eq_zero_iff, Nat.cast_mul, Nat.cast_ofNat]
+    exact hS.symm
+  rw [pow_two, Nat.mul_dvd_mul_iff_right hq.pos] at h2
+  have heq := (Nat.prime_dvd_prime_iff_eq hq Nat.prime_two).mp h2
+  rw [heq, Nat.odd_iff] at ho
+  contradiction
+
+theorem rowSupply {p q : ℕ} (hp : p.Prime) (hq : q.Prime) (ho : Odd q) :
+    ∃ r : ℕ, r.Prime ∧ q ∣ r-1 ∧ r ∣ ∑ j ∈ Finset.range q, p ^ j := by
+  let S := ∑ j ∈ Finset.range q, p^j
+  have hS : q < S := by
+    calc
+      q = ∑ _j ∈ Finset.range q, (1:ℕ) := by simp
+      _ < S := by
+        apply Finset.sum_lt_sum
+        · intro j _
+          exact Nat.succ_le_of_lt (pow_pos hp.pos _)
+        · exact ⟨1, Finset.mem_range.mpr hq.one_lt, by simpa using hp.one_lt⟩
+  have hex : ∃ r : ℕ, r.Prime ∧ r ≠ q ∧ r ∣ S := by
+    by_cases hd : q ∣ S
+    · obtain ⟨a, ha⟩ := hd
+      have hne : a ≠ 1 := by intro h; rw [ha,h,mul_one] at hS; omega
+      obtain ⟨r,hr,hrd⟩ := Nat.exists_prime_and_dvd hne
+      refine ⟨r,hr,?_,by rw [ha]; exact dvd_mul_of_dvd_right hrd q⟩
+      intro heq
+      subst r
+      apply rowNotSquared hp hq ho
+      change q^2 ∣ S
+      rw [pow_two, ha]
+      exact Nat.mul_dvd_mul_left _ hrd
+    · obtain ⟨r,hr,hrd⟩ := Nat.exists_prime_and_dvd (show S ≠ 1 by have := hq.one_lt; omega)
+      exact ⟨r,hr,fun h => hd (h ▸ hrd),hrd⟩
+  obtain ⟨r,hr,hne,hrd⟩ := hex
+  refine ⟨r,hr,?_,hrd⟩
+  have hmul : q ∣ r*(r-1) := by
+    by_contra h
+    exact avoidRow hr hq.pos (hq.coprime_iff_not_dvd.mpr h) hrd
+  exact (hq.dvd_mul.mp hmul).resolve_left
+    (fun h => hne ((Nat.prime_dvd_prime_iff_eq hq hr).mp h).symm)
+
+theorem countSupply {n q : ℕ} (hn : 0 < n) (hq : q.Prime) (ho : Odd q)
+    (hd : q ∣ σ 0 n) :
+    ∃ r : ℕ, r.Prime ∧ q ∣ r-1 ∧ r ∣ σ 1 n := by
+  induction n using Nat.recOnPrimeCoprime with
+  | zero => omega
+  | prime_pow p a hp =>
+    rw [sigma_zero_apply_prime_pow hp] at hd
+    obtain ⟨r,hr,hq',h⟩ := rowSupply hp hq ho
+    rw [sigma_one_apply_prime_pow hp]
+    exact ⟨r,hr,hq',dvd_trans h (geomDvd p _ _ hd)⟩
+  | coprime a b ha hb hc ia ib =>
+    rw [isMultiplicative_sigma.map_mul_of_coprime hc] at hd ⊢
+    rcases hq.dvd_mul.mp hd with h | h
+    · obtain ⟨r,hr,hq',h⟩ := ia (by omega) h
+      exact ⟨r,hr,hq',dvd_mul_of_dvd_left h _⟩
+    · obtain ⟨r,hr,hq',h⟩ := ib (by omega) h
+      exact ⟨r,hr,hq',dvd_mul_of_dvd_right h _⟩
+
+theorem deficientSide {n : ℕ} (hn : 0 < n)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ i ∈ n.divisors, i^2))
+    (hs : σ 1 n ≤ 2*n) :
+    49*σ 1 n ≤ 24*σ 1 (σ 1 n) ∧ 2*σ 1 n < σ 1 (σ 1 n) := by
+  rw [prod_divisors_sq] at he
+  have hk : 2 ≤ σ 0 n := by
+    have hn1 : n ≠ 1 := by intro h; rw [h] at he; norm_num at he
+    have hpos := sigma_pos 0 n hn.ne'
+    have hne : σ 0 n ≠ 1 := fun h => hn1 ((sigma_eq_one_iff 0 n).mp h)
+    omega
+  obtain ⟨d,hd⟩ : ∃ d : ℕ, σ 0 n = d+1 := ⟨σ 0 n-1, by omega⟩
+  have hd0 : 1 ≤ d := by omega
+  let s := σ 1 n
+  have hsp : 0 < s := sigma_pos 1 n hn.ne'
+  have hM : 7*2^d ≤ 2*(2^(d+1+1)-1) := by
+    have h2 := Nat.pow_le_pow_right (by decide : 0 < (2:ℕ)) hd0
+    rw [pow_succ, pow_succ]
+    omega
+  have ho : n^d*s ≤ σ 1 (n^(d+1)) := by
+    rw [pow_succ']
+    exact sigma_mul_ge n (n^d) hn.ne' (pow_ne_zero _ hn.ne')
+  have hu := allBound s (d+1) hsp
+  rw [hd] at he
+  change σ 1 (s^(d+1)) = _ at he
+  have hh : 49*s ≤ 24*σ 1 s := by
+    apply Nat.le_of_mul_le_mul_right _ (by positivity : 0 < s^d*s)
+    calc
+      _ ≤ 49*s*((2*n)^d*s) := Nat.mul_le_mul_left _ (Nat.mul_le_mul_right _ (Nat.pow_le_pow_left hs d))
+      _ = 7*(7*2^d)*(n^d*s)*s := by rw [mul_pow]; ring
+      _ ≤ 7*(2*(2^(d+1+1)-1))*σ 1 (n^(d+1))*s :=
+        Nat.mul_le_mul_right _ (Nat.mul_le_mul (Nat.mul_le_mul_left _ hM) ho)
+      _ = 2*(7*σ 1 (s^(d+1))*s) := by rw [he]; ring
+      _ ≤ _ := (Nat.mul_le_mul_left 2 hu).trans (le_of_eq (by ring))
+  exact ⟨hh, show 2*s < σ 1 s by omega⟩
+
+theorem oddPowerNecessary {n q b : ℕ} (hn : 0 < n) (hq : q.Prime)
+    (hs : σ 1 n = q^b)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ i ∈ n.divisors, i^2)) :
+    2*n < σ 1 n := by
+  by_contra! hl
+  have h := (deficientSide hn he hl).2
+  rw [hs] at h
+  have hle := geoUpper hq b
+  have hp := hq.two_le
+  have hh : 2*q^b*(q-1) < σ 1 (q^b)*(q-1) :=
+    Nat.mul_lt_mul_of_pos_right h (by omega)
+  have hm : q^b*q ≤ 2*q^b*(q-1) := by
+    rw [mul_comm 2, mul_assoc]
+    exact Nat.mul_le_mul_left _ (by omega)
+  exact (not_lt.mpr (hle.trans hm)) hh
+
+theorem noEvenCount {n q b : ℕ} (hn : 0 < n) (hq : q.Prime) (ho : Odd q)
+    (hs : σ 1 n = q^b)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ i ∈ n.divisors, i^2)) :
+    Odd (σ 0 n) := by
+  have hab := oddPowerNecessary hn hq hs he
+  obtain ⟨a,u,hu,rfl⟩ := Nat.exists_eq_two_pow_mul_odd hn.ne'
+  have hc : (2 : ℕ).Coprime u := by
+    rw [Nat.prime_two.coprime_iff_not_dvd, ← even_iff_two_dvd, Nat.not_even_iff_odd]
+    exact hu
+  have hso : Odd (σ 1 (2^a*u)) := hs.symm ▸ ho.pow
+  rw [isMultiplicative_sigma.map_mul_of_coprime (hc.pow_left _), Nat.odd_mul,
+      oddSigmaOddBase hu] at hso
+  rw [← Nat.not_even_iff_odd]
+  intro ht
+  have hu1 : σ 0 u ≠ 1 := by
+    intro h
+    have hh := (sigma_eq_one_iff _ _).mp h
+    rw [hh, mul_one, sigma_two_pow, pow_succ] at hab
+    omega
+  obtain ⟨l,hl,hld⟩ := Nat.exists_prime_and_dvd hu1
+  have hol := hso.2.of_dvd_nat hld
+  have h₃ : 3 ∣ σ 1 (2^a*u) := by
+    rw [isMultiplicative_sigma.map_mul_of_coprime (hc.pow_left _), sigma_zero_apply_prime_pow
+      Nat.prime_two, Nat.even_mul] at ht
+    have hd := even_iff_two_dvd.mp (ht.resolve_right (Nat.not_even_iff_odd.mpr hso.2))
+    rw [isMultiplicative_sigma.map_mul_of_coprime (hc.pow_left _),sigma_one_apply_prime_pow
+      Nat.prime_two]
+    apply dvd_mul_of_dvd_left
+    have h := geomDvd 2 2 _ hd
+    rw [show (∑ i ∈ Finset.range 2, (2:ℕ)^i) = 3 by norm_num [Finset.sum_range_succ]] at h
+    exact h
+  rw [hs] at h₃
+  have heq := (Nat.prime_dvd_prime_iff_eq Nat.prime_three hq).mp
+    (Nat.prime_three.dvd_of_dvd_pow h₃)
+  have hd : l ∣ σ 0 (2 ^ a * u) := by
+    rw [isMultiplicative_sigma.map_mul_of_coprime (hc.pow_left _)]
+    exact dvd_mul_of_dvd_right hld _
+  obtain ⟨r,hr,hrr,hrd⟩ := countSupply hn hl hol hd
+  rw [hs] at hrd
+  have hrq := (Nat.prime_dvd_prime_iff_eq hr hq).mp (hr.dvd_of_dvd_pow hrd)
+  rw [hrq, ← heq] at hrr
+  have h2 := (Nat.prime_dvd_prime_iff_eq hl Nat.prime_two).mp hrr
+  rw [h2,Nat.odd_iff] at hol
+  contradiction
+
+theorem fixedRowPower {n k l : ℕ} [Fact l.Prime] (hn : 0 < n)
+    (hk : l ∣ k) (hs : ∀ d : ℕ, d ∣ σ 1 n → (d : ZMod l) = 1) :
+    (σ 1 (n^k) : ZMod l) = 1 := by
+  induction n using Nat.recOnPrimeCoprime with
+  | zero => omega
+  | prime_pow p e hp =>
+    have h := hs _ (dvd_refl _)
+    rw [sigma_one_apply_prime_pow hp, Nat.cast_sum] at h
+    simp_rw [Nat.cast_pow] at h
+    have hh := geom_sum_mul (p : ZMod l) (e+1)
+    rw [h, one_mul, pow_succ] at hh
+    have hfix : (p : ZMod l)^e * p = p := sub_left_inj.mp hh.symm
+    apply rowOne hp hk
+    rw [pow_succ, pow_mul]
+    have hx : ∀ j : ℕ, ((p : ZMod l)^e)^j * p = p := by
+      intro j
+      induction j with
+      | zero => simp
+      | succ j ih => rw [pow_succ,mul_assoc,hfix,ih]
+    exact hx k
+  | coprime a b ha hb hc ia ib =>
+    rw [isMultiplicative_sigma.map_mul_of_coprime hc] at hs
+    rw [mul_pow,isMultiplicative_sigma.map_mul_of_coprime (hc.pow _ _),Nat.cast_mul,
+      ia (by omega) (fun d hd => hs d (dvd_mul_of_dvd_left hd _)),
+      ib (by omega) (fun d hd => hs d (dvd_mul_of_dvd_right hd _)),one_mul]
+
+theorem leastNotFixed {k l : ℕ} [hl : Fact l.Prime] (ho : Odd k)
+    (hd : l ∣ k) (hm : ∀ r : ℕ, r.Prime → r ∣ k → l ≤ r) :
+    (2 : ZMod l)^k ≠ 1 := by
+  have hcop : k.Coprime (l-1) := by
+    by_contra h
+    obtain ⟨r,hr,hrd⟩ := Nat.exists_prime_and_dvd h
+    have hrk := dvd_trans hrd (Nat.gcd_dvd_left _ _)
+    have hrl := dvd_trans hrd (Nat.gcd_dvd_right _ _)
+    have hlo := hl.out.one_lt
+    have hle := Nat.le_of_dvd (by omega : 0 < l-1) hrl
+    exact (not_lt.mpr (hm r hr hrk)) (by omega)
+  have h2 : (2 : ZMod l) ≠ 0 := by
+    intro h
+    have h2d : l ∣ 2 := (ZMod.natCast_eq_zero_iff 2 l).mp (by simpa using h)
+    have hl2 := (Nat.prime_dvd_prime_iff_eq hl.out Nat.prime_two).mp h2d
+    rw [hl2] at hd
+    exact Nat.not_even_iff_odd.mpr ho (even_iff_two_dvd.mpr hd)
+  intro he
+  have ha := Nat.dvd_gcd (orderOf_dvd_of_pow_eq_one he)
+    (orderOf_dvd_of_pow_eq_one (ZMod.pow_card_sub_one_eq_one h2))
+  rw [hcop.gcd_eq_one] at ha
+  have hi := orderOf_eq_one_iff.mp (Nat.eq_one_of_dvd_one ha)
+  exact one_ne_zero (show (1 : ZMod l) = 0 by
+    calc
+      (1 : ZMod l) = 2-1 := by ring
+      _ = 0 := sub_eq_zero.mpr hi)
+
+theorem someNontrivialDivisor {n l : ℕ} (hn : 0 < n) (hl : l.Prime)
+    (ho : Odd (σ 0 n)) (hd : l ∣ σ 0 n)
+    (hm : ∀ r : ℕ, r.Prime → r ∣ σ 0 n → l ≤ r)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ i ∈ n.divisors, i^2)) :
+    ¬ ∀ d : ℕ, d ∣ σ 1 n → (d : ZMod l) = 1 := by
+  let _ : Fact l.Prime := ⟨hl⟩
+  intro hs
+  have ha := fixedRowPower hn hd hs
+  have hi : ∀ m : ℕ, 0 < m → (∀ d : ℕ, d ∣ m → (d : ZMod l) = 1) →
+      (σ 1 (m ^ σ 0 n) : ZMod l) = 1 := by
+    intro m hs0 hs
+    induction m using Nat.recOnPrimeCoprime with
+    | zero => omega
+    | prime_pow p e hp =>
+      by_cases hh : e=0
+      · simp [hh]
+      apply rowOne hp hd
+      simp [hs p (dvd_pow_self p hh)]
+    | coprime a b had hbd hc ia ib =>
+      rw [mul_pow,isMultiplicative_sigma.map_mul_of_coprime (hc.pow _ _),Nat.cast_mul,
+        ia (by omega) (fun d hd => hs d (dvd_mul_of_dvd_left hd _)),
+        ib (by omega) (fun d hd => hs d (dvd_mul_of_dvd_right hd _)),one_mul]
+  have hb := hi (σ 1 n) (sigma_pos 1 n hn.ne') hs
+  rw [prod_divisors_sq] at he
+  have h := congrArg (fun z : ℕ => (z : ZMod l)) he
+  change (σ 1 (σ 1 n ^ σ 0 n) : ZMod l) = _ at h
+  have hpos : 1 ≤ (2:ℕ) ^ (σ 0 n+1) := Nat.succ_le_iff.mpr (by positivity)
+  rw [hb,Nat.cast_mul,ha,mul_one,Nat.cast_sub hpos,Nat.cast_one,Nat.cast_pow,Nat.cast_ofNat,pow_succ] at h
+  have h2 : (2:ZMod l) ≠ 0 := by
+    intro hz
+    have hl2 := (Nat.prime_dvd_prime_iff_eq hl Nat.prime_two).mp
+      ((ZMod.natCast_eq_zero_iff 2 l).mp (by simpa using hz))
+    rw [hl2] at hd
+    exact Nat.not_even_iff_odd.mpr ho (even_iff_two_dvd.mpr hd)
+  apply leastNotFixed ho hd hm
+  apply mul_right_cancel₀ h2
+  calc
+    _ = ((2:ZMod l)^σ 0 n * 2 - 1) + 1 := by ring
+    _ = 1*2 := by rw [← h]; ring
+
+theorem noOddSigmaPower {n q b : ℕ} (hn : 0 < n) (hq : q.Prime) (ho : Odd q)
+    (hs : σ 1 n = q^b)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ i ∈ n.divisors, i^2)) :
+    False := by
+  have ht := noEvenCount hn hq ho hs he
+  have hne : σ 0 n ≠ 1 := by
+    intro h
+    have h1 := (sigma_eq_one_iff _ _).mp h
+    rw [prod_divisors_sq,h1] at he
+    norm_num at he
+  let l := (σ 0 n).minFac
+  have hl : l.Prime := Nat.minFac_prime hne
+  have hd : l ∣ σ 0 n := Nat.minFac_dvd _
+  obtain ⟨r,hr,hlr,hrd⟩ := countSupply hn hl (ht.of_dvd_nat hd) hd
+  rw [hs] at hrd
+  have hrq := (Nat.prime_dvd_prime_iff_eq hr hq).mp (hr.dvd_of_dvd_pow hrd)
+  subst r
+  have hq1 := (ZMod.natCast_eq_zero_iff _ l).mpr hlr
+  rw [Nat.cast_sub hq.one_lt.le, Nat.cast_one] at hq1
+  apply someNontrivialDivisor hn hl ht hd (fun _ hp hd => Nat.minFac_le_of_dvd hp.two_le hd) he
+  intro d h
+  rw [hs] at h
+  obtain ⟨j,_,rfl⟩ := (Nat.dvd_prime_pow hq).mp h
+  rw [Nat.cast_pow,sub_eq_zero.mp hq1,one_pow]
+
+theorem pairRows (p k : ℕ) :
+    ∑ j ∈ Finset.range (2 * k), p ^ j =
+    (p + 1) * ∑ j ∈ Finset.range k, (p ^ 2) ^ j := by
+  induction k with
+  | zero => simp
+  | succ k ih =>
+    rw [Nat.mul_succ, Finset.sum_range_succ, Finset.sum_range_succ, ih,
+        Finset.sum_range_succ, pow_succ p (2*k), ← pow_mul]
+    ring
+
+theorem mersenneSupport {n b : ℕ} (hn : 0 < n) (hs : σ 1 n ∣ 2^b) :
+    ∀ p ∈ n.primeFactors, 3 ≤ p ∧ ∃ j : ℕ, p+1 = 2^j := by
+  induction n using Nat.recOnPrimeCoprime with
+  | zero => omega
+  | prime_pow p a hp =>
+    intro q hq
+    by_cases ha : a = 0
+    · simp [ha] at hq
+    rw [Nat.primeFactors_prime_pow ha hp, Finset.mem_singleton] at hq
+    subst q
+    obtain ⟨i, _, hi⟩ := (Nat.dvd_prime_pow Nat.prime_two).mp hs
+    have hi0 : i ≠ 0 := by
+      intro hz
+      rw [hz, pow_zero] at hi
+      exact (one_lt_pow₀ hp.one_lt ha).ne' ((sigma_eq_one_iff _ _).mp hi)
+    have he : Even (σ 1 (p^a)) := by
+      rw [hi, even_iff_two_dvd]
+      exact dvd_pow_self _ hi0
+    have hao : Odd a := by
+      rw [← Nat.not_even_iff_odd]
+      rintro ⟨j,hj⟩
+      rw [hj, pow_add, ← pow_two] at he
+      exact Nat.not_even_iff_odd.mpr (oddSigmaSquare (pow_ne_zero _ hp.ne_zero)).2 he
+    obtain ⟨j,hj⟩ := hao
+    rw [hj, sigma_one_apply_prime_pow hp, show 2*j+1+1=2*(j+1) by omega, pairRows] at hs
+    have hd : p+1 ∣ 2^b := dvd_trans (dvd_mul_right _ _) hs
+    have h3 : 3 ≤ p := by
+      have h2 := hp.two_le
+      by_contra! h
+      have heq : p = 2 := by omega
+      rw [heq] at hd
+      exact (by decide : ¬3 ∣ 2) (Nat.prime_three.dvd_of_dvd_pow hd)
+    obtain ⟨e,_,he⟩ := (Nat.dvd_prime_pow Nat.prime_two).mp hd
+    exact ⟨h3,e,he⟩
+  | coprime a c ha hc h ia ic =>
+    rw [isMultiplicative_sigma.map_mul_of_coprime h] at hs
+    intro p hp
+    rw [Nat.primeFactors_mul (by omega : a ≠ 0) (by omega : c ≠ 0), Finset.mem_union] at hp
+    rcases hp with hp | hp
+    · exact ia (by omega) (dvd_trans (dvd_mul_right _ _) hs) p hp
+    · exact ic (by omega) (dvd_trans (dvd_mul_left _ _) hs) p hp
+
+theorem eulerUpper (n : ℕ) (hn : 0 < n) :
+    σ 1 n*(∏ p ∈ n.primeFactors, (p-1)) ≤ n*(∏ p ∈ n.primeFactors, p) := by
+  induction n using Nat.recOnPrimeCoprime with
+  | zero => omega
+  | prime_pow p a hp =>
+    by_cases ha : a=0
+    · simp [ha]
+    rw [Nat.primeFactors_prime_pow ha hp, Finset.prod_singleton, Finset.prod_singleton]
+    exact geoUpper hp _
+  | coprime a b ha hb hc ia ib =>
+    rw [Nat.primeFactors_mul (by omega : a ≠ 0) (by omega : b ≠ 0),
+      Finset.prod_union hc.disjoint_primeFactors, Finset.prod_union hc.disjoint_primeFactors,
+      isMultiplicative_sigma.map_mul_of_coprime hc]
+    have h := Nat.mul_le_mul (ia (by omega)) (ib (by omega))
+    ring_nf at h ⊢
+    exact h
+
+theorem mersenneTail (s : Finset ℕ) (b : ℕ) (hb : 3 ≤ b)
+    (hs : ∀ p ∈ s, b ≤ p ∧ ∃ j : ℕ, p+1=2^j) :
+    (b-1)*(∏ p ∈ s, p) ≤ (b+1)*(∏ p ∈ s, (p-1)) := by
+  induction s using Finset.strongInductionOn generalizing b with
+  | _ s ih =>
+    by_cases ne : s.Nonempty
+    · let p := s.min' ne
+      have hp : p ∈ s := s.min'_mem ne
+      obtain ⟨hbp,i,hi⟩ := hs p hp
+      have hm : ∀ q ∈ s.erase p, 2*p+1 ≤ q ∧ ∃ j : ℕ, q+1=2^j := by
+        intro q hq
+        obtain ⟨hne,hmem⟩ := Finset.mem_erase.mp hq
+        have hle : p ≤ q := s.min'_le q hmem
+        obtain ⟨_,j,hj⟩ := hs q hmem
+        refine ⟨?_,j,hj⟩
+        have hij : i < j := by
+          by_contra! h
+          have := Nat.pow_le_pow_right (by decide : 0 < (2:ℕ)) h
+          omega
+        have h := Nat.pow_le_pow_right (by decide : 0 < (2:ℕ)) (show i+1 ≤ j from hij)
+        rw [pow_succ] at h
+        omega
+      have h := ih _ (Finset.erase_ssubset hp) (2*p+1) (by omega) hm
+      rw [Nat.add_sub_cancel] at h
+      have hl : 2*(p*(∏ q ∈ s.erase p, q)) ≤ 2*((p+1)*(∏ q ∈ s.erase p, (q-1))) := by
+        rw [← mul_assoc, ← mul_assoc 2 (p+1), show 2*(p+1)=2*p+1+1 by omega]
+        exact h
+      have hsmall : (b-1)*(p+1) ≤ (b+1)*(p-1) := by
+        rw [Nat.sub_mul, Nat.mul_sub, one_mul, mul_one, mul_add b, add_mul, mul_one, one_mul]
+        omega
+      rw [← Finset.mul_prod_erase s (fun p => p) hp,
+        ← Finset.mul_prod_erase s (fun p => p-1) hp]
+      calc
+        _ ≤ (b-1)*((p+1)*(∏ q ∈ s.erase p, (q-1))) :=
+          Nat.mul_le_mul_left _ (Nat.le_of_mul_le_mul_left hl (by decide))
+        _ ≤ _ := by rw [← mul_assoc, ← mul_assoc]; exact Nat.mul_le_mul_right _ hsmall
+    · rw [Finset.not_nonempty_iff_eq_empty.mp ne]
+      simp
+      omega
+
+theorem noSigmaPowerTwo {n b : ℕ} (hn : 0 < n) (hs : σ 1 n = 2^b)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ i ∈ n.divisors, i^2)) :
+    False := by
+  have ht := mersenneTail _ 3 le_rfl (mersenneSupport hn (dvd_of_eq hs))
+  have hpos : 0 < ∏ p ∈ n.primeFactors, (p-1) :=
+    Finset.prod_pos fun p h => Nat.sub_pos_of_lt (Nat.prime_of_mem_primeFactors h).one_lt
+  have hle : σ 1 n ≤ 2*n := by
+    apply Nat.le_of_mul_le_mul_right _ hpos
+    have h := eulerUpper n hn
+    have hi := Nat.mul_le_mul_left n ht
+    norm_num at hi
+    nlinarith only [h,hi]
+  have h := (deficientSide hn he hle).2
+  rw [hs,sigma_two_pow,pow_succ] at h
+  omega
+
+theorem noPrimePowerSum {n q b : ℕ} (hn : 0 < n) (hq : q.Prime)
+    (hs : σ 1 n = q^b)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ i ∈ n.divisors, i^2)) :
+    False := by
+  rcases hq.eq_two_or_odd with h | h
+  · subst q
+    exact noSigmaPowerTwo hn hs he
+  · exact noOddSigmaPower hn hq (Nat.odd_iff.mpr h) hs he
+
+/- Eliminate all multiples of six by bounding the two selected exponents. -/
+
+theorem sigmaSub (a b : ℕ) (ha : 0 < a) (hb : 0 < b) :
+    σ 1 (a*b) ≤ σ 1 a * σ 1 b := by
+  let f (d : ℕ) := (d.gcd a, d / d.gcd a)
+  let val (x : ℕ × ℕ) := x.1*x.2
+  have hv (d : ℕ) : val (f d) = d := Nat.mul_div_cancel' (Nat.gcd_dvd_left _ _)
+  have hf : Set.InjOn f (↑(a*b).divisors) := by
+    intro x _ y _ h
+    rw [← hv x, ← hv y, h]
+  have hsub : (a*b).divisors.image f ⊆ a.divisors ×ˢ b.divisors := by
+    intro z hz
+    obtain ⟨d, hd, rfl⟩ := Finset.mem_image.mp hz
+    have hd0 := Nat.pos_of_mem_divisors hd
+    have hg := Nat.gcd_pos_of_pos_left a hd0
+    have ham := Nat.gcd_dvd_right d a
+    have hdm := Nat.gcd_dvd_left d a
+    refine Finset.mem_product.mpr ⟨Nat.mem_divisors.mpr ⟨ham, ha.ne'⟩,
+      Nat.mem_divisors.mpr ⟨?_, hb.ne'⟩⟩
+    apply (Nat.coprime_div_gcd_div_gcd hg).dvd_of_dvd_mul_left
+    rw [Nat.div_dvd_iff_dvd_mul hdm hg, ← mul_assoc, Nat.mul_div_cancel' ham]
+    exact (Nat.mem_divisors.mp hd).1
+  calc
+    σ 1 (a*b) = ∑ z ∈ (a*b).divisors.image f, val z := by
+      rw [Finset.sum_image hf, sigma_one_apply]
+      exact Finset.sum_congr rfl fun d _ => (hv d).symm
+    _ ≤ ∑ z ∈ a.divisors ×ˢ b.divisors, val z := Finset.sum_le_sum_of_subset hsub
+    _ = σ 1 a * σ 1 b := by
+      rw [Finset.sum_product, sigma_one_apply, sigma_one_apply, Finset.sum_mul_sum]
+
+theorem strictSigmaSub (a b : ℕ) (ha : 0 < a) (hb : 0 < b) (hb1 : 1 < b) (hdv : b ∣ a) :
+    σ 1 (a*b) < σ 1 a * σ 1 b := by
+  let f (d : ℕ) := (d.gcd a, d / d.gcd a)
+  let val (x : ℕ × ℕ) := x.1*x.2
+  have hv (d : ℕ) : val (f d) = d := Nat.mul_div_cancel' (Nat.gcd_dvd_left _ _)
+  have hf : Set.InjOn f (↑(a*b).divisors) := by
+    intro x _ y _ h
+    rw [← hv x, ← hv y, h]
+  have hsub : (a*b).divisors.image f ⊆ a.divisors ×ˢ b.divisors := by
+    intro z hz
+    obtain ⟨d, hd, rfl⟩ := Finset.mem_image.mp hz
+    have hd0 := Nat.pos_of_mem_divisors hd
+    have hg := Nat.gcd_pos_of_pos_left a hd0
+    have ham := Nat.gcd_dvd_right d a
+    have hdm := Nat.gcd_dvd_left d a
+    refine Finset.mem_product.mpr ⟨Nat.mem_divisors.mpr ⟨ham, ha.ne'⟩,
+      Nat.mem_divisors.mpr ⟨?_, hb.ne'⟩⟩
+    apply (Nat.coprime_div_gcd_div_gcd hg).dvd_of_dvd_mul_left
+    rw [Nat.div_dvd_iff_dvd_mul hdm hg, ← mul_assoc, Nat.mul_div_cancel' ham]
+    exact (Nat.mem_divisors.mp hd).1
+  have hnot : (1,b) ∉ (a*b).divisors.image f := by
+    intro hh
+    obtain ⟨d,_,he⟩ := Finset.mem_image.mp hh
+    have heq : b = d := by
+      calc
+        b = val (1,b) := by simp [val]
+        _ = d := by rw [← he, hv]
+    subst d
+    have hh := congrArg Prod.fst he
+    change b.gcd a = 1 at hh
+    rw [Nat.gcd_eq_left hdv] at hh
+    omega
+  have hhit : (1,b) ∈ a.divisors ×ˢ b.divisors :=
+    Finset.mem_product.mpr ⟨Nat.mem_divisors.mpr ⟨one_dvd _, ha.ne'⟩,
+      Nat.mem_divisors.mpr ⟨dvd_refl _,hb.ne'⟩⟩
+  calc
+    σ 1 (a*b) = ∑ z ∈ (a*b).divisors.image f, val z := by
+      rw [Finset.sum_image hf, sigma_one_apply]
+      exact Finset.sum_congr rfl fun d _ => (hv d).symm
+    _ < ∑ z ∈ insert (1,b) ((a*b).divisors.image f), val z := by
+      rw [Finset.sum_insert hnot]
+      exact Nat.lt_add_of_pos_left (by simpa [val] using hb)
+    _ ≤ ∑ z ∈ a.divisors ×ˢ b.divisors, val z :=
+      Finset.sum_le_sum_of_subset (Finset.insert_subset hhit hsub)
+    _ = σ 1 a * σ 1 b := by
+      rw [Finset.sum_product, sigma_one_apply, sigma_one_apply, Finset.sum_mul_sum]
+
+theorem strictPower {y k : ℕ} (hy : 1 < y) (hk : 2 ≤ k) :
+    σ 1 (y^k) < (σ 1 y)^k := by
+  have hy0 : 0 < y := by omega
+  induction k, hk using Nat.le_induction with
+  | base =>
+    rw [pow_two,pow_two]
+    exact strictSigmaSub y y hy0 hy0 hy (dvd_refl _)
+  | succ k _ ih =>
+    rw [pow_succ, pow_succ]
+    exact (sigmaSub _ _ (by positivity) hy0).trans_lt
+      (Nat.mul_lt_mul_of_pos_right ih (sigma_pos _ _ hy0.ne'))
+
+theorem scale {u x : ℕ} (hu : 0 < u) (hx : 0 < x) (hd : u ∣ x) :
+    x*σ 1 u ≤ u*σ 1 x := by
+  obtain ⟨v,rfl⟩ := hd
+  rw [mul_assoc]
+  exact Nat.mul_le_mul_left _ (sigma_mul_ge _ _ hu.ne'
+    (by intro h; simp [h] at hx))
+
+theorem twoThreeMax (a b k : ℕ) :
+    σ 1 (((2:ℕ)^a*3^b)^k) ≤ 3*(2^a*3^b)^k := by
+  rw [mul_pow,← pow_mul,← pow_mul]
+  have h2 := geoUpper Nat.prime_two (a*k)
+  have h3 := geoUpper (by decide : Nat.Prime 3) (b*k)
+  have h := Nat.mul_le_mul h2 h3
+  have h' := sigmaSub (2^(a*k)) (3^(b*k)) (by positivity) (by positivity)
+  norm_num at h
+  nlinarith only [h,h']
+
+theorem twoThreeCompare {n x u k : ℕ} (hx : 0 < x) (hu : 0 < u)
+    (hc : x.Coprime u) (hn : n = x*u) (hk : 2 ≤ k)
+    (he : σ 1 (σ 1 n ^ k) = (2 ^ (k + 1) - 1) * σ 1 (n^k))
+    (hs : σ 1 (x^k) ≤ 3*x^k)
+    {a b c d : ℕ} (h : a*x ≤ b*σ 1 x)
+    (ht : c*(σ 1 n)^k ≤ d*σ 1 (σ 1 n^k)) :
+    c*a^k ≤ (6*d)*(2*b)^k := by
+  have hv : σ 1 (u^k) ≤ (σ 1 u)^k := by
+    by_cases hh : u = 1
+    · simp [hh]
+    exact (strictPower (by omega) hk).le
+  have h0 : 0 < σ 1 u := sigma_pos _ _ hu.ne'
+  rw [he, hn, isMultiplicative_sigma.map_mul_of_coprime hc, mul_pow x,
+    isMultiplicative_sigma.map_mul_of_coprime (hc.pow k k)] at ht
+  have h2 : 2^(k+1)-1 ≤ (2:ℕ)^k*2 := by rw [pow_succ]; omega
+  apply Nat.le_of_mul_le_mul_right _ (by positivity : 0 < x^k*(σ 1 u)^k)
+  calc
+    _ = (c*(a*x)^k)*(σ 1 u)^k := by rw [mul_pow]; ring
+    _ ≤ (c*(b*σ 1 x)^k)*(σ 1 u)^k :=
+      Nat.mul_le_mul_right _ (Nat.mul_le_mul_left _ (Nat.pow_le_pow_left h k))
+    _ = b^k*(c*(σ 1 x * σ 1 u)^k) := by rw [mul_pow,mul_pow]; ring
+    _ ≤ b^k*(d*(2^k*2*(3*x^k*(σ 1 u)^k))) :=
+      Nat.mul_le_mul_left _ (ht.trans (Nat.mul_le_mul_left _
+        (Nat.mul_le_mul h2 (Nat.mul_le_mul hs hv))))
+    _ = _ := by rw [mul_pow]; ring
+
+theorem boundedExp {a b c d k l : ℕ} (hb : 0 < b) (hab : b ≤ a)
+    (h : c*a^k ≤ d*b^k) (h0 : d*b^l < c*a^l) : k < l := by
+  by_contra! hle
+  obtain ⟨e,rfl⟩ := Nat.exists_eq_add_of_le hle
+  rw [pow_add,pow_add,← mul_assoc,← mul_assoc] at h
+  exact (lt_of_lt_of_le (Nat.mul_lt_mul_of_pos_right h0 (pow_pos hb e))
+    (Nat.mul_le_mul_left _ (Nat.pow_le_pow_left hab e))).not_ge h
+
+theorem peelThree (m : ℕ) (hm : 0 < m) :
+    ∃ b u : ℕ, 0 < u ∧ Nat.Coprime 3 u ∧ m = 3^b*u := by
+  induction m using Nat.strong_induction_on with
+  | h m ih =>
+    by_cases h : 3 ∣ m
+    · obtain ⟨j,hj⟩ := h
+      obtain ⟨b,u,hu,hc,he⟩ := ih j (by omega) (by omega)
+      refine ⟨b+1,u,hu,hc,?_⟩
+      rw [hj,he,pow_succ]; ring
+    exact ⟨0,m,hm,(show Nat.Prime 3 by decide).coprime_iff_not_dvd.mpr h,by simp⟩
+
+theorem sixSplit {n : ℕ} (hn : 0 < n) (h : 6 ∣ n) :
+    ∃ a b u : ℕ, 0 < a ∧ 0 < b ∧ 0 < u ∧ (2^a*3^b).Coprime u ∧
+      n = 2^a*3^b*u := by
+  obtain ⟨a,m,hm,he⟩ := Nat.exists_eq_two_pow_mul_odd hn.ne'
+  have ha : 0 < a := by
+    by_contra! h0
+    rw [show a=0 by omega,pow_zero,one_mul] at he
+    rw [Nat.odd_iff] at hm
+    omega
+  have h2 : Nat.Coprime 2 m := by
+    rw [Nat.prime_two.coprime_iff_not_dvd,← even_iff_two_dvd,Nat.not_even_iff_odd]
+    exact hm
+  have hm0 : 0 < m := by rw [Nat.odd_iff] at hm;omega
+  obtain ⟨b,u,hu,h3,hmu⟩ := peelThree m hm0
+  have hd : 3 ∣ m := by
+    apply ((show Nat.Coprime 3 2 by decide).pow_right a).dvd_of_dvd_mul_left
+    rw [← he];omega
+  have hb : 0 < b := by
+    by_contra! h0
+    rw [show b=0 by omega,pow_zero,one_mul] at hmu
+    rw [hmu] at hd
+    exact (show Nat.Prime 3 by decide).coprime_iff_not_dvd.mp h3 hd
+  have hu2 := h2.of_dvd_right (show u ∣ m by rw [hmu]; exact dvd_mul_left _ _)
+  exact ⟨a,b,u,ha,hb,hu,(hu2.pow_left a).mul_left (h3.pow_left b),by rw [he,hmu,mul_assoc]⟩
+
+theorem rowEq {p : ℕ} (hp : p.Prime) (i : ℕ) : σ 1 (p^i) = ((p^(i+1)-1)/(p-1)) := by
+  have hh := geom_sum_mul_add (p-1) (i+1)
+  rw [Nat.sub_add_cancel hp.one_lt.le] at hh
+  rw [sigma_one_apply_prime_pow hp,← hh,Nat.add_sub_cancel]
+  exact (Nat.mul_div_cancel _ (Nat.sub_pos_of_lt hp.one_lt)).symm
+
+theorem pairEq {p q : ℕ} (hp : p.Prime) (hq : q.Prime) (hc : p.Coprime q)
+    (a b k : ℕ) : σ 1 ((p^a*q^b)^k) = ((p^((a*k)+1)-1)/(p-1))*((q^((b*k)+1)-1)/(q-1)) := by
+  rw [mul_pow,← pow_mul,← pow_mul,isMultiplicative_sigma.map_mul_of_coprime (hc.pow _ _),
+    rowEq hp,rowEq hq]
+
+theorem baseEq (a b : ℕ) : σ 1 (2^a*3^b) = ((2^(a+1)-1)/(2-1))*((3^(b+1)-1)/(3-1)) := by
+  rw [isMultiplicative_sigma.map_mul_of_coprime ((show Nat.Coprime 2 3 by decide).pow a b),
+      rowEq Nat.prime_two,rowEq (show Nat.Prime 3 by decide)]
+
+theorem smallPair {a b k p q c d : ℕ}
+    (hp : p.Prime) (hq : q.Prime) (hc : p.Coprime q)
+    (hs : ((2^(a+1)-1)/(2-1))*((3^(b+1)-1)/(3-1)) = p^c*q^d)
+    (hx : ((p^((c*k)+1)-1)/(p-1))*((q^((d*k)+1)-1)/(q-1)) ≠ (2^(k+1)-1)*(((2^((a*k)+1)-1)/(2-1))*((3^((b*k)+1)-1)/(3-1))))
+    (he : σ 1 (σ 1 (2^a*3^b)^k) = (2^(k+1)-1)*σ 1 ((2^a*3^b)^k)) : False := by
+  rw [baseEq,hs,pairEq hp hq hc, pairEq Nat.prime_two (by decide : Nat.Prime 3)
+    (by decide : Nat.Coprime 2 3)] at he
+  exact hx he
+
+theorem threeBound {n a b u : ℕ} (hn : 0 < n)
+    (ha : 0 < a) (hb : 0 < b) (hu : 0 < u) (hc : (2^a*3^b).Coprime u)
+    (hnx : n = 2^a*3^b*u)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (n^σ 0 n)) :
+    u = 1 ∧ ((a=1 ∧ (b=2 ∨ b=4 ∨ b=6)) ∨
+      (a=2 ∧ (b=1 ∨ b=2)) ∨ (a=4 ∧ b=1)) := by
+  have hu0 := sigma_pos 0 u hu.ne'
+  have ht : σ 0 n = (a+1)*(b+1)*σ 0 u := by
+    rw [hnx,isMultiplicative_sigma.map_mul_of_coprime hc,
+      isMultiplicative_sigma.map_mul_of_coprime ((show Nat.Coprime 2 3 by decide).pow a b),
+      sigma_zero_apply_prime_pow Nat.prime_two,sigma_zero_apply_prime_pow
+        (show Nat.Prime 3 by decide)]
+  have htwo : 2 ∣ 2^a := dvd_pow_self _ ha.ne'
+  have hen : Even n := even_iff_two_dvd.mpr (by
+    rw [hnx]; exact dvd_mul_of_dvd_left (dvd_mul_of_dvd_left htwo _) _)
+  have hopen : Odd a → Odd (b+1) ∧ Odd (σ 0 u) := by
+    intro ho
+    rw [← Nat.odd_mul]
+    by_contra hno
+    have hv := Nat.not_odd_iff_even.mp hno
+    have h4 : 4 ∣ σ 0 n := by
+      rw [ht,mul_assoc]
+      exact Nat.mul_dvd_mul (show 2 ∣ a+1 by rw [Nat.odd_iff] at ho;omega)
+        (even_iff_two_dvd.mp hv)
+    have hs := ((oppositeFour hn he h4).resolve_left
+      (fun h => Nat.not_even_iff_odd.mpr h.1 hen)).2
+    rw [hnx,isMultiplicative_sigma.map_mul_of_coprime hc,
+      isMultiplicative_sigma.map_mul_of_coprime ((show Nat.Coprime 2 3 by decide).pow a b),
+      Nat.odd_mul,Nat.odd_mul] at hs
+    have hu2 : (2:ℕ).Coprime u := hc.of_dvd_left (dvd_mul_of_dvd_left htwo _)
+    rw [Nat.prime_two.coprime_iff_not_dvd,← even_iff_two_dvd,Nat.not_even_iff_odd] at hu2
+    have hb2 := (oddSigmaOddBase (show Odd ((3:ℕ)^b) from (by decide : Odd (3:ℕ)).pow)).mp hs.1.2
+    rw [sigma_zero_apply_prime_pow (show Nat.Prime 3 by decide)] at hb2
+    exact hno (Nat.odd_mul.mpr ⟨hb2,(oddSigmaOddBase hu2).mp hs.2⟩)
+  have hk : 2 ≤ σ 0 n := by
+    rw [ht]
+    exact le_trans (by omega : 2 ≤ a+1)
+      ((Nat.le_mul_of_pos_right _ (Nat.succ_pos b)).trans (Nat.le_mul_of_pos_right _ hu0))
+  have hpos := sigma_pos 1 n hn.ne'
+  have hcmp := @twoThreeCompare n (2^a*3^b) u (σ 0 n) (by positivity) hu hc hnx hk he
+    (twoThreeMax a b _)
+  have ht' : (a+1)*(b+1) ≤ σ 0 n := by rw [ht]; exact Nat.le_mul_of_pos_right _ hu0
+  by_cases h1 : a = 1
+  · have hp := hopen (by rw [h1]; decide)
+    rw [Nat.odd_iff,Nat.odd_iff] at hp
+    have hb2 : 2 ≤ b := by omega
+    have hd : 2^1*3^2 ∣ 2^a*3^b :=
+      Nat.mul_dvd_mul (pow_dvd_pow 2 ha) (pow_dvd_pow 3 hb2)
+    have hh := scale (by decide) (by positivity) hd
+    rw [baseEq 1 2,show ((2^(1+1)-1)/(2-1)) * ((3^(2+1)-1)/(3-1)) = 39 by decide] at hh
+    have h3 : 3 ∣ σ 1 n := by
+      rw [hnx,isMultiplicative_sigma.map_mul_of_coprime hc,baseEq,h1]
+      exact dvd_mul_of_dvd_left (dvd_mul_of_dvd_left (show 3 ∣ ((2^(1+1)-1)/(2-1)) by decide) _) _
+    have hj := scale (by decide) (by positivity) ((pow_dvd_pow_of_dvd h3 2).trans (pow_dvd_pow _ hk) :
+      3^2 ∣ (σ 1 n)^(σ 0 n))
+    rw [rowEq (show Nat.Prime 3 by decide),show ((3^(2+1)-1)/(3-1)) = 13 by decide] at hj
+    have hm := hcmp (a:=13) (b:=6) (c:=13) (d:=9) (by norm_num at hh;omega)
+      (by rw [mul_comm 13];exact hj)
+    have hh' := boundedExp (l:=18) (by decide) (by decide) hm (by decide)
+    rw [h1] at ht ht'
+    have htau : σ 0 u = 1 := by
+      by_contra h
+      have hl := Nat.mul_le_mul (by omega : 6 ≤ (1+1)*(b+1)) (by omega : 3 ≤ σ 0 u)
+      omega
+    exact ⟨(sigma_eq_one_iff 0 u).mp htau,Or.inl ⟨h1,by omega⟩⟩
+  have h2 : 2 ≤ a := by omega
+  have hd : 2^2*3^1 ∣ 2^a*3^b := Nat.mul_dvd_mul (pow_dvd_pow 2 h2) (pow_dvd_pow 3 hb)
+  have hh := scale (by decide) (by positivity) hd
+  rw [baseEq 2 1,show ((2^(2+1)-1)/(2-1)) * ((3^(1+1)-1)/(3-1)) = 28 by decide] at hh
+  have hj := scale (by decide : 0 < 1) (by positivity) (one_dvd (σ 1 n ^ σ 0 n))
+  simp at hj
+  have hm := hcmp (a:=7) (b:=3) (c:=1) (d:=1) (by norm_num at hh;omega) (by simpa using hj)
+  have hh' := boundedExp (l:=12) (by decide) (by decide) hm (by decide)
+  have htau : σ 0 u = 1 := by
+    by_contra h
+    have hl := Nat.mul_le_mul (Nat.mul_le_mul (by omega : 3 ≤ a+1) (by omega : 2 ≤ b+1))
+      (by omega : 2 ≤ σ 0 u)
+    omega
+  have hba : 2*(a+1) ≤ (a+1)*(b+1) := by
+    rw [mul_comm 2];exact Nat.mul_le_mul_left _ (by omega)
+  have hbb := Nat.mul_le_mul_right (b+1) (by omega : 3 ≤ a+1)
+  refine ⟨(sigma_eq_one_iff 0 u).mp htau,?_⟩
+  by_cases h3 : a=3
+  · have heven := (hopen (by rw [h3];decide)).1
+    rw [Nat.odd_iff] at heven
+    rw [h3] at ht'
+    omega
+  by_cases h4 : a=4
+  · rw [h4] at ht'
+    omega
+  omega
+
+set_option maxRecDepth 4096 in
+theorem noSix {n : ℕ} (hn : 0 < n) (h : 6 ∣ n)
+    (he : σ 1 (σ 1 n ^ σ 0 n) =
+      (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2)) : False := by
+  rw [prod_divisors_sq] at he
+  obtain ⟨a,b,u,ha,hb,hu,hc,hnx⟩ := sixSplit hn h
+  obtain ⟨rfl,hcases⟩ := threeBound hn ha hb hu hc hnx he
+  rw [mul_one] at hnx
+  have hk : σ 0 n = (a+1)*(b+1) := by
+    rw [hnx,isMultiplicative_sigma.map_mul_of_coprime
+      ((by decide : Nat.Coprime 2 3).pow a b),sigma_zero_apply_prime_pow
+      Nat.prime_two,sigma_zero_apply_prime_pow (by decide : Nat.Prime 3)]
+  rw [hk,hnx] at he
+  rcases hcases with ⟨rfl,rfl|rfl|rfl⟩ | ⟨rfl,rfl|rfl⟩ | ⟨rfl,rfl⟩
+  · exact smallPair (a:=1) (b:=2) (k:=((1+1)*(2+1))) (p:=3) (q:=13) (c:=1) (d:=1)
+      (by decide) (by decide) (by decide) (by decide) (by decide) he
+  · exact smallPair (a:=1) (b:=4) (k:=((1+1)*(4+1))) (p:=3) (q:=11) (c:=1) (d:=2)
+      (by decide) (by decide) (by decide) (by decide) (by decide) he
+  · exact smallPair (a:=1) (b:=6) (k:=((1+1)*(6+1))) (p:=3) (q:=1093) (c:=1) (d:=1)
+      (by decide) (by decide) (by decide) (by decide) (by decide) he
+  · exact smallPair (a:=2) (b:=1) (k:=((2+1)*(1+1))) (p:=2) (q:=7) (c:=2) (d:=1)
+      (by decide) (by decide) (by decide) (by decide) (by decide) he
+  · exact smallPair (a:=2) (b:=2) (k:=((2+1)*(2+1))) (p:=7) (q:=13) (c:=1) (d:=1)
+      (by decide) (by decide) (by decide) (by decide) (by decide) he
+  · exact smallPair (a:=4) (b:=1) (k:=((4+1)*(1+1))) (p:=2) (q:=31) (c:=2) (d:=1)
+      (by decide) (by decide) (by decide) (by decide) (by decide) he
+
+/- At a pure power of two, the totient lies strictly between consecutive integers. -/
+
+theorem taylorTwo {t : ℚ} (ht : 0 ≤ t) (ht1 : t ≤ 1) (k : ℕ) :
+    1-((k:ℚ)+1)*t ≤ (1-t)^(k+1) ∧
+    (1-t)^(k+1) ≤ 1-((k:ℚ)+1)*t+((k:ℚ)+1)*k*t^2/2 := by
+  induction k with
+  | zero => norm_num
+  | succ k ih =>
+    have hs : 0 ≤ 1-t := sub_nonneg.mpr ht1
+    rw [pow_succ,Nat.cast_succ]
+    constructor
+    · nlinarith only [mul_le_mul_of_nonneg_right ih.1 hs,
+        show 0 ≤ ((k:ℚ)+1)*t^2 by positivity]
+    · nlinarith only [mul_le_mul_of_nonneg_right ih.2 hs,
+        show 0 ≤ ((k:ℚ)+1)*k*t^3 by positivity]
+
+theorem powerSquare {k : ℕ} (hk : 5 ≤ k) : k^2+1 < (2:ℕ)^k := by
+  induction k, hk using Nat.le_induction with
+  | base => decide
+  | succ k hk ih =>
+    rw [pow_succ 2 k]
+    nlinarith [show 2*k ≤ k^2 by nlinarith]
+
+theorem powerThree {k : ℕ} (hk : 2 ≤ k) : 2*2^k < (3:ℕ)^k := by
+  induction k, hk using Nat.le_induction with
+  | base => decide
+  | succ k hk ih =>
+    rw [pow_succ,pow_succ]
+    omega
+
+theorem exactInterval {D E F : ℚ} {k : ℕ}
+    (hD : (k:ℚ)^2+1 < D) (hE : D^2 ≤ E)
+    (hlo : D*E*(D-1/2)*(1-1/D)^(k+1) <
+      (2*D-1)*(2*E-1)*F)
+    (hhi : (2*D-1)*(2*E-1)*F ≤ D^2*E*(1-1/D)^(k+1)) :
+    D-k-1 < 4*F ∧ 4*F < D-k := by
+  have hd : 1 < D := by nlinarith [sq_nonneg (k:ℚ)]
+  have he : 1 < E := by nlinarith
+  have hd0 : 0 < D := by linarith
+  have he0 : 0 < E := by linarith
+  have hdk : 0 < D-k-1 := by
+    have hh : k ≤ k^2 := by nlinarith [Nat.le_mul_self k]
+    have h : (k:ℚ) ≤ (k:ℚ)^2 := by exact_mod_cast hh
+    linarith
+  have ht := taylorTwo (by positivity : 0 ≤ 1/D)
+    (by rw [div_le_iff₀ hd0];linarith) k
+  have h1 : 0 < 2*D-1 := by linarith
+  have h2 : 0 < 2*E-1 := by linarith
+  constructor
+  · have ha := (mul_le_mul_of_nonneg_left ht.1
+      (show 0 ≤ D*E*(D-1/2) by
+        have : 0 < D-1/2 := by linarith
+        positivity)).trans_lt hlo
+    have hb : D*E*(D-1/2)*(1-((k:ℚ)+1)*(1/D)) =
+        (2*D-1)*E*(D-k-1)/2 := by field_simp; ring
+    rw [hb] at ha
+    apply lt_of_mul_lt_mul_left _ (mul_pos h1 h2).le
+    nlinarith only [ha,mul_pos h1 hdk]
+  · have ha := hhi.trans (mul_le_mul_of_nonneg_left ht.2
+      (show 0 ≤ D^2*E by positivity))
+    have hb : D^2*E*(1-((k:ℚ)+1)*(1/D)+((k:ℚ)+1)*k*(1/D)^2/2) =
+        E*(D^2-((k:ℚ)+1)*D+((k:ℚ)+1)*k/2) := by field_simp
+    rw [hb] at ha
+    have hh : (2*D-1)*(D-k) ≤ 2*E := by
+      nlinarith only [hE,mul_nonneg h1.le (Nat.cast_nonneg (α:=ℚ) k),hd0]
+    apply lt_of_mul_lt_mul_left _ (mul_pos h1 h2).le
+    nlinarith only [ha,hh,mul_lt_mul_of_pos_left hD he0]
+
+theorem ratioPos (n : ℕ) : 0 ≤ (∏ p ∈ n.primeFactors, (1 - 1/(p:ℚ))) := by
+  apply Finset.prod_nonneg
+  intro p hp
+  have h : (1:ℚ) < p := by exact_mod_cast (Nat.prime_of_mem_primeFactors hp).one_lt
+  exact sub_nonneg.mpr (by rw [div_le_iff₀ (by linarith),one_mul]; exact h.le)
+
+theorem ratioEuler {n k : ℕ} (hn : 0 < n) (hk : 0 < k) :
+    (σ 1 (n^k) : ℚ)*(∏ p ∈ n.primeFactors, (1 - 1/(p:ℚ))) ≤ (n:ℚ)^k := by
+  have hh := eulerUpper _ (pow_pos hn k)
+  rw [Nat.primeFactors_pow _ hk.ne'] at hh
+  have ht : (σ 1 (n^k) : ℚ) * (∏ p ∈ n.primeFactors, ((p-1:ℕ):ℚ)) ≤
+      (n:ℚ)^k * (∏ p ∈ n.primeFactors, (p:ℚ)) := by
+    have hhh := (Nat.cast_le (α := ℚ)).mpr hh
+    simpa only [Nat.cast_mul, Nat.cast_prod, Nat.cast_pow] using hhh
+  have hpos : 0 < ∏ p ∈ n.primeFactors, (p:ℚ) :=
+    Finset.prod_pos fun p hp => by exact_mod_cast (Nat.prime_of_mem_primeFactors hp).pos
+  have hrat : (∏ p ∈ n.primeFactors, (1 - 1/(p:ℚ))) =
+      (∏ p ∈ n.primeFactors, ((p-1:ℕ):ℚ)) / (∏ p ∈ n.primeFactors, (p:ℚ)) := by
+    rw [← Finset.prod_div_distrib]
+    apply Finset.prod_congr rfl
+    intro p hp
+    have hh := (Nat.prime_of_mem_primeFactors hp).one_lt
+    rw [Nat.cast_sub hh.le,Nat.cast_one]
+    field_simp
+  rw [hrat, ← mul_div_assoc, div_le_iff₀ hpos]
+  exact ht
+
+theorem primeGap {p : ℕ} (hp : p.Prime) (k : ℕ) (hk : 2 ≤ k) :
+    σ 1 (p^k) < (p+1)^k := by
+  rw [sigma_one_apply_prime_pow hp]
+  induction k, hk using Nat.le_induction with
+  | base =>
+    have := hp.pos
+    simp [Finset.sum_range_succ]
+    nlinarith
+  | succ k _ ih =>
+    rw [Finset.sum_range_succ, pow_succ, pow_succ, mul_add, mul_one]
+    have h : p^k*p ≤ (p+1)^k*p := Nat.mul_le_mul_right p (Nat.pow_le_pow_left (Nat.le_succ p) k)
+    omega
+
+theorem geometricEq {p : ℕ} (hp : p.Prime) (k : ℕ) :
+    (σ 1 (p^k) : ℚ) * ((p:ℚ)-1) + 1 = (p:ℚ)^(k+1) := by
+  have hh := geom_sum_mul_add (p-1) (k+1)
+  rw [Nat.sub_add_cancel hp.one_lt.le,← sigma_one_apply_prime_pow hp] at hh
+  have hq := congrArg (fun x : ℕ => (x:ℚ)) hh
+  simpa only [Nat.cast_add,Nat.cast_mul,Nat.cast_sub hp.one_lt.le,Nat.cast_pow,Nat.cast_one] using hq
+
+theorem singleStep {p k : ℕ} (hp : p.Prime) (hk : 2 ≤ k) :
+    (1:ℚ)-1/(p:ℚ)^k < (1-1/(p:ℚ)^(k+1)) * (1-1/((p:ℚ)+1)^k) := by
+  have hp1 : (1:ℚ) < p := by exact_mod_cast hp.one_lt
+  have hp0 : (0:ℚ) < p := by linarith
+  have hs : (σ 1 (p^k) : ℚ) < ((p:ℚ)+1)^k := by exact_mod_cast primeGap hp k hk
+  have hu := mul_lt_mul_of_pos_right hs (sub_pos.mpr hp1)
+  have hgeo := geometricEq hp k
+  rw [pow_succ] at hgeo ⊢
+  field_simp
+  linarith only [hu,hgeo]
+
+theorem lossPos (k : ℕ) {p : ℕ} (hp : p.Prime) : 0 < (1-1/(p:ℚ)^(k+1)) := by
+  have hp1 : (1:ℚ) < p := by exact_mod_cast hp.one_lt
+  have h : (1:ℚ) < (p:ℚ)^(k+1) := one_lt_pow₀ hp1 (Nat.succ_ne_zero k)
+  exact sub_pos.mpr (by rw [div_lt_iff₀ (by linarith),one_mul]; exact h)
+
+theorem prodLower {k : ℕ} (hk : 2 ≤ k) (s : Finset ℕ) (b : ℕ) (hb : 0 < b)
+    (hs : ∀ p ∈ s, p.Prime ∧ b ≤ p) :
+    (1:ℚ)-1/(b:ℚ)^k < ∏ p ∈ s, (1-1/(p:ℚ)^(k+1)) := by
+  induction s using Finset.strongInductionOn generalizing b with
+  | _ s ih =>
+    by_cases ne : s.Nonempty
+    · let p := s.min' ne
+      have hp : p ∈ s := s.min'_mem ne
+      obtain ⟨hpr,hpb⟩ := hs p hp
+      have ht : ∀ q ∈ s.erase p, q.Prime ∧ p+1 ≤ q := by
+        intro q hq
+        obtain ⟨hne,hm⟩ := Finset.mem_erase.mp hq
+        exact ⟨(hs q hm).1,lt_of_le_of_ne (s.min'_le q hm) (Ne.symm hne)⟩
+      have hh := ih _ (Finset.erase_ssubset hp) _ (Nat.succ_pos p) ht
+      rw [Nat.cast_succ] at hh
+      rw [← Finset.mul_prod_erase _ _ hp]
+      calc
+        _ ≤ 1-1/(p:ℚ)^k := by
+          apply sub_le_sub_left
+          exact one_div_le_one_div_of_le (by positivity)
+            (pow_le_pow_left₀ (by positivity) (by exact_mod_cast hpb) k)
+        _ < _ := (singleStep hpr hk).trans (mul_lt_mul_of_pos_left hh (lossPos _ hpr))
+    · rw [Finset.not_nonempty_iff_eq_empty.mp ne, Finset.prod_empty]
+      exact sub_lt_self _ (by positivity)
+
+theorem sharpLower (k n : ℕ) (hn : 0 < n) :
+    (n:ℚ)^k * (∏ p ∈ n.primeFactors, (1-1/(p:ℚ)^(k+1))) ≤ (σ 1 (n^k):ℚ)*(∏ p ∈ n.primeFactors, (1 - 1/(p:ℚ))) := by
+  induction n using Nat.recOnPrimeCoprime with
+  | zero => omega
+  | prime_pow p e hp =>
+    by_cases he : e = 0
+    · simp [he]
+    have hp0 : (0:ℚ) < p := by exact_mod_cast hp.pos
+    have hp1 : (1:ℚ) ≤ p := by exact_mod_cast hp.one_lt.le
+    rw [Nat.primeFactors_prime_pow he hp,Finset.prod_singleton,Finset.prod_singleton,
+      Nat.cast_pow,← pow_mul,← pow_mul]
+    have hg := geometricEq hp (e*k)
+    rw [pow_succ] at hg
+    have hle : (p:ℚ)^k ≤ (p:ℚ)^(e*k) :=
+      pow_le_pow_right₀ hp1 (Nat.le_mul_of_pos_left _ (by omega))
+
+    rw [pow_succ]
+    field_simp
+    nlinarith only [hle,congrArg (fun a : ℚ => a * (p:ℚ)^k) hg]
+  | coprime a b ha hb hc ia ib =>
+    have h := mul_le_mul (ia (by omega)) (ib (by omega))
+      (mul_nonneg (by positivity) (Finset.prod_nonneg fun q hq =>
+        (lossPos _ (Nat.prime_of_mem_primeFactors hq)).le))
+      (mul_nonneg (by positivity) (ratioPos _))
+    rw [Nat.primeFactors_mul (by omega : a ≠ 0) (by omega : b ≠ 0),
+      Finset.prod_union hc.disjoint_primeFactors, Nat.cast_mul,mul_pow,
+      mul_pow a b,isMultiplicative_sigma.map_mul_of_coprime (hc.pow _ _), Nat.cast_mul,
+      Finset.prod_union hc.disjoint_primeFactors]
+    calc
+      _ = ((a:ℚ)^k * ∏ p ∈ a.primeFactors, (1-1/(p:ℚ)^(k+1))) *
+          ((b:ℚ)^k * ∏ p ∈ b.primeFactors, (1-1/(p:ℚ)^(k+1))) := by ring
+      _ ≤ _ := h.trans (le_of_eq (mul_mul_mul_comm _ _ _ _))
+
+theorem integralRatio (n : ℕ) (hn : 0 < n) :
+    ∃ F : ℕ, (F:ℚ) = (n:ℚ)*(∏ p ∈ n.primeFactors, (1 - 1/(p:ℚ))) := by
+  induction n using Nat.recOnPrimeCoprime with
+  | zero => omega
+  | prime_pow p e hp =>
+    cases e with
+    | zero => exact ⟨1, by simp⟩
+    | succ e =>
+      refine ⟨p^e*(p-1),?_⟩
+      have hp0 : (0:ℚ) < p := by exact_mod_cast hp.pos
+      rw [ Nat.primeFactors_prime_pow (Nat.succ_ne_zero _) hp, Finset.prod_singleton,
+        Nat.cast_mul, Nat.cast_sub hp.one_lt.le, Nat.cast_one, Nat.cast_pow, Nat.cast_pow, pow_succ]
+      field_simp
+  | coprime a b ha hb hc ia ib =>
+    obtain ⟨x,hx⟩ := ia (by omega)
+    obtain ⟨y,hy⟩ := ib (by omega)
+    refine ⟨x*y,?_⟩
+    rw [Nat.cast_mul,hx,hy,Nat.cast_mul]
+
+    rw [Nat.primeFactors_mul (by omega : a ≠ 0) (by omega : b ≠ 0),
+      Finset.prod_union hc.disjoint_primeFactors]
+    ring
+
+theorem oddEstimate {s k : ℕ} (hs : 0 < s) (ho : Odd s) (hk : 2 ≤ k) :
+    ∃ F : ℕ, (s:ℚ)^(k+1)*(1-1/(3:ℚ)^k) < (σ 1 (s^k):ℚ)*F ∧
+      (σ 1 (s^k):ℚ)*F ≤ (s:ℚ)^(k+1) := by
+  have ht := prodLower hk s.primeFactors 3 (by decide) (by
+    intro p hp
+    obtain ⟨hp',hd,_⟩ := Nat.mem_primeFactors.mp hp
+    have h2 : p ≠ 2 := by
+      intro he
+      rw [he] at hd
+      exact Nat.not_even_iff_odd.mpr ho (even_iff_two_dvd.mpr hd)
+    exact ⟨hp',by have := hp'.two_le;omega⟩)
+  rw [Nat.cast_ofNat] at ht
+  obtain ⟨F,hF⟩ := integralRatio s hs
+  refine ⟨F,?_⟩
+  rw [hF,pow_succ]
+  have hpos : 0 < (s:ℚ) := by exact_mod_cast hs
+  have hh := (mul_lt_mul_of_pos_left ht (pow_pos hpos k)).trans_le (sharpLower k s hs)
+  constructor
+  · simpa only [mul_left_comm,mul_comm,mul_assoc] using mul_lt_mul_of_pos_right hh hpos
+  · simpa only [mul_left_comm,mul_comm,mul_assoc] using
+      mul_le_mul_of_nonneg_right (ratioEuler hs (by omega : 0 < k)) hpos.le
+
+theorem largeCase {s j k : ℕ} (hj : k = j+1) (hk : 5 ≤ k) (hs : s = 2^k-1)
+    (he : σ 1 (s^k) = (2*2^k-1)*(2*(2^k)^j-1)) : False := by
+  have hD := powerSquare hk
+  have hs0 : 0 < s := by omega
+  have ho : Odd s := by
+    rw [Nat.odd_iff,hs]
+    have hh : Even ((2:ℕ)^k) := even_two.pow_of_ne_zero (by omega)
+    rw [Nat.even_iff] at hh
+    omega
+  obtain ⟨F,hl,hu⟩ := oddEstimate hs0 ho (by omega : 2 ≤ k)
+  let D := (2:ℚ)^k
+  have hd : (k:ℚ)^2+1 < D := by unfold D; exact_mod_cast hD
+  have hd1 : 1 < D := by nlinarith [sq_nonneg (k:ℚ)]
+  have hd0 : 0 < D := by linarith
+  have hE : D^2 ≤ D^j := pow_le_pow_right₀ hd1.le (by omega)
+  have hsp : (s:ℚ)^(k+1) = D^2*D^j*(1-1/D)^(k+1) := by
+    have hss : (s:ℚ) = D*(1-1/D) := by
+      rw [hs,Nat.cast_sub (by omega : 1 ≤ (2:ℕ)^k),Nat.cast_one,Nat.cast_pow,Nat.cast_ofNat]
+      change D-1 = _
+      field_simp
+    rw [hss, mul_pow, ← pow_add, show 2+j = k+1 by omega]
+  have hse : (σ 1 (s^k):ℚ) = (2*D-1)*(2*D^j-1) := by
+    rw [he, Nat.cast_mul, Nat.cast_sub (Nat.succ_le_of_lt (by positivity : 0 < (2:ℕ)*2^k)),
+      Nat.cast_sub (Nat.succ_le_of_lt (by positivity : 0 < (2:ℕ)*(2^k)^j))]
+    simp only [D,Nat.cast_one,Nat.cast_mul,Nat.cast_pow,Nat.cast_ofNat]
+  rw [hse] at hl hu
+  rw [hsp] at hu
+  have ht : 2*D < (3:ℚ)^k := by
+    unfold D
+    exact_mod_cast powerThree (by omega : 2 ≤ k)
+  have hlo := mul_lt_mul_of_pos_left
+    (show 1-1/(2*D) < 1-1/(3:ℚ)^k from sub_lt_sub_left
+      (one_div_lt_one_div_of_lt (by positivity) ht) _)
+    (show 0 < (s:ℚ)^(k+1) by positivity)
+  rw [hsp] at hlo
+  rw [hsp] at hl
+  have hlow : D*D^j*(D-1/2)*(1-1/D)^(k+1) <
+      (2*D-1)*(2*D^j-1)*(F:ℚ) := by
+    apply lt_of_eq_of_lt _ (hlo.trans hl)
+    field_simp
+  obtain ⟨ha,hb⟩ := exactInterval hd hE hlow hu
+  have hm : (2:ℕ)^k < 4*F+k+1 := by
+    have h : D < 4*(F:ℚ)+k+1 := by linarith
+    unfold D at h
+    exact_mod_cast h
+  have hn : 4*F+k < (2:ℕ)^k := by
+    have h : 4*(F:ℚ)+k < D := by linarith
+    unfold D at h
+    exact_mod_cast h
+  omega
+
+theorem splitFour {u v : ℕ} (hc : u.Coprime v) :
+    σ 1 ((u*v)^4) = σ 1 (u^4) * σ 1 (v^4) := by
+  rw [mul_pow,isMultiplicative_sigma.map_mul_of_coprime (hc.pow 4 4)]
+
+theorem noTwoPower {n : ℕ} (j : ℕ) (hn : n = 2^j)
+    (he : σ 1 (σ 1 n ^ σ 0 n) =
+      (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2)) : False := by
+  rw [prod_divisors_sq,hn,sigma_zero_apply_prime_pow Nat.prime_two,sigma_two_pow,
+    ← pow_mul 2 j (j+1),sigma_two_pow, Nat.mul_comm j (j+1),pow_succ 2 (j+1),
+    pow_succ 2 ((j+1)*j), pow_mul 2 (j+1) j, mul_comm _ 2,mul_comm ((2^(j+1))^j) 2] at he
+  by_cases hk : 5 ≤ j+1
+  · exact largeCase rfl hk rfl he
+  have hj : j ≤ 3 := by omega
+  interval_cases j
+  · norm_num at he
+  · change σ 1 (3^2) = _ at he
+    rw [sigma_one_apply_prime_pow (by decide : Nat.Prime 3)] at he
+    norm_num [Finset.sum_range_succ] at he
+  · change σ 1 (7^3) = _ at he
+    rw [sigma_one_apply_prime_pow (by decide : Nat.Prime 7)] at he
+    norm_num [Finset.sum_range_succ] at he
+  · change σ 1 ((3*5)^4) = _ at he
+    have h3 : σ 1 (3^4) = 121 := by
+      rw [sigma_one_apply_prime_pow (by decide : Nat.Prime 3)]
+      norm_num [Finset.sum_range_succ]
+    have h5 : σ 1 (5^4) = 781 := by
+      rw [sigma_one_apply_prime_pow (by decide : Nat.Prime 5)]
+      norm_num [Finset.sum_range_succ]
+    have hm := (splitFour (by decide : Nat.Coprime 3 5)).trans (congrArg₂ (· * ·) h3 h5)
+    have hg := hm.symm.trans he
+    norm_num at hg
+
+/-- With odd divisor count, both bases are squares. The count avoids
+3 and odd prime powers and satisfies a simultaneous order test. -/
 def H1 : Prop :=
   ∀ x y k : ℕ, 0 < x → Odd y → σ 1 (x^2) = y^2 → σ 0 (x^2) = k → ¬ 3 ∣ k →
+    (∀ q r : ℕ, q.Prime → Odd q → 0 < r → k ≠ q^r) →
+    (∀ q : ℕ, q.Prime → Odd q → q-1 ∣ 2*k → q ∣ k → q ∣ 2^k-1) →
     σ 1 (y^(2*k)) ≠ (2^(k+1)-1) * σ 1 (x^(2*k))
 
 /-- When halving the divisor count leaves an odd count, the reduced
@@ -399,13 +2030,16 @@ def H2 : Prop :=
     let A := p^(a+1)
     let m := p^a*u
     let k := 2 * σ 0 m
+    ¬ 6 ∣ A*m →
+    (∀ q b : ℕ, q.Prime → (A+1)*σ 1 m ≠ q^b) →
     σ 1 (((A+1) * σ 1 m)^k) = (2^(k+1)-1) * σ 1 ((A*m)^k) →
     ∃ g : ℕ, 0 < g ∧ 2*m = (A+1)*g ∧ σ 1 m = A*g
 
 /-- Odd input with divisor count divisible by four. Its divisor sum has
 at least two factors of two. Compare the odd parts after removing them. -/
 def H3 : Prop :=
-  ∀ n w b k : ℕ, Odd n → Odd w → 2 ≤ b → σ 0 n = k → 4 ∣ k → σ 1 n = 2^b*w →
+  ∀ n w b k : ℕ, Odd n → Odd w → 1 < w → 2 ≤ b → σ 0 n = k → 4 ∣ k → σ 1 n = 2^b*w →
+    (∀ q : ℕ, q.Prime → Odd q → q^2*(q-1) ∣ k → (q ∣ 2^b*w ↔ q ∣ n)) →
     (2^(b*k+1)-1) * σ 1 (w^k) ≠ (2^(k+1)-1) * σ 1 (n^k)
 
 /-- The remaining even input has an odd square part and two-adic order
@@ -414,12 +2048,15 @@ def H4 : Prop :=
   ∀ a u : ℕ, Odd u → IsSquare u →
     let b := 4*a+3
     let k := (b+1) * σ 0 u
+    1 < u → ¬ 3 ∣ u → ¬ 9 ∣ k → ¬ 25 ∣ k →
     σ 1 (((2^(b+1)-1)*σ 1 u)^k) ≠
       (2^(k+1)-1) * ((2^(b*k+1)-1) * σ 1 (u^k))
 
 theorem fourCase (h₃ : H3) (h₄ : H4) {n : ℕ} (hn : 0 < n)
     (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (n ^ σ 0 n))
     (ht : 4 ∣ σ 0 n) : False := by
+  have horig := he
+  rw [← prod_divisors_sq] at horig
   rcases oppositeFour hn he ht with h | h
   · have hd := oddMultFour hn h.1 ht
     obtain ⟨b,w,hw,hb⟩ := Nat.exists_eq_two_pow_mul_odd (sigma_pos 1 n hn.ne').ne'
@@ -428,20 +2065,41 @@ theorem fourCase (h₃ : H3) (h₄ : H4) {n : ℕ} (hn : 0 < n)
       rw [Nat.odd_iff] at hw
       by_contra! hlt
       interval_cases b <;> norm_num at hd <;> omega
+    have hw1 : 1 < w := by
+      have hwo := Nat.odd_iff.mp hw
+      by_contra! hle
+      rw [show w=1 by omega,mul_one] at hb
+      exact noPrimePowerSum hn Nat.prime_two hb horig
+    have hq : ∀ q : ℕ, q.Prime → Odd q → q^2*(q-1) ∣ σ 0 n → (q ∣ 2^b*w ↔ q ∣ n) := by
+      intro q hp ho hk
+      rw [← hb]
+      exact supportTest hp ho hn hk (sigma_pos _ _ hn.ne') he
     rw [hb, powTwoOdd hw] at he
-    exact h₃ n w b _ h.1 hw hb2 rfl ht hb he
-  · obtain ⟨a,u,hu,hus,rfl⟩ := evenMultFour hn h.2 ht
+    exact h₃ n w b _ h.1 hw hw1 hb2 rfl ht hb hq he
+  · have hr := evenRestriction hn h.1 ht he
+    obtain ⟨a,u,hu,hus,rfl⟩ := evenMultFour hn h.2 ht
+    have h1 : 1 < u := by
+      have hu' := Nat.odd_iff.mp hu
+      by_contra! hle
+      exact noTwoPower (4*a+3) (by rw [show u=1 by omega,mul_one]) horig
+    have h3 : ¬3 ∣ u := by
+      intro hd
+      exact noSix hn (Nat.mul_dvd_mul (show 2 ∣ 2^(4*a+3) from
+        dvd_pow_self _ (by omega)) hd) horig
     have hc : (2 : ℕ).Coprime u := by
       rw [Nat.prime_two.coprime_iff_not_dvd, ← even_iff_two_dvd, Nat.not_even_iff_odd]
       exact hu
     rw [(isMultiplicative_sigma (k := 1)).map_mul_of_coprime (hc.pow_left _),
       sigma_two_pow, (isMultiplicative_sigma (k := 0)).map_mul_of_coprime (hc.pow_left _),
       sigma_zero_apply_prime_pow Nat.prime_two, powTwoOdd hu] at he
-    exact h₄ a u hu hus he
+    rw [(isMultiplicative_sigma (k:=0)).map_mul_of_coprime (hc.pow_left _),
+      sigma_zero_apply_prime_pow Nat.prime_two] at hr
+    exact h₄ a u hu hus h1 h3 hr.1 hr.2 he
 
 theorem main : H1 → H2 → H3 → H4 → type_of% @OMA.S_mse_1402023.main := by
   intro h₁ h₂ h₃ h₄ n hn he
   have hn' : 0 < n := hn
+  have horig := he
   rw [prod_divisors_sq] at he
   rcases Nat.even_or_odd (σ 0 n) with ht | ht
   · by_cases h4 : 4 ∣ σ 0 n
@@ -456,7 +2114,12 @@ theorem main : H1 → H2 → H3 → H4 → type_of% @OMA.S_mse_1402023.main := b
       omega
     have hx := he
     rw [hS, hT, hN] at hx
-    have hgap := h₂ p a u hp hu hu0 hm hx
+    have h6 : ¬ 6 ∣ p^(2*a+1)*u := fun hd => noSix hn' hd horig
+    have hpr : ∀ q b : ℕ, q.Prime → σ 1 (p^(2*a+1)*u) ≠ q^b :=
+      fun q b hq h => noPrimePowerSum hn' hq h horig
+    rw [hN] at h6
+    rw [hS] at hpr
+    have hgap := h₂ p a u hp hu hu0 hm h6 hpr hx
     have hperf : σ 1 (p^(2*a+1)*u) = 2 * (p^(2*a+1)*u) := by
       rw [hS, hN]
       exact (gapEquiv (A := p^(a+1)) (m := p^a*u) (by have := hp.pos; positivity)).mpr hgap
@@ -466,13 +2129,17 @@ theorem main : H1 → H2 → H3 → H4 → type_of% @OMA.S_mse_1402023.main := b
   · have hs := squareOfOddTau ht
     have h3 := forbidSquareThird hn' hs he
     obtain ⟨y, hy⟩ := (squareBase hn' hs he).1
+    have hpp : ∀ q r : ℕ, q.Prime → Odd q → 0 < r → σ 0 n ≠ q^r :=
+      fun q r hq ho hr h => noOddPrimePower hn' hq ho hr h horig
+    have hct : ∀ q : ℕ, q.Prime → Odd q → q-1 ∣ 2*σ 0 n → q ∣ σ 0 n → q ∣ 2^σ 0 n-1 :=
+      fun q hq ho hd hk => squareCountTest hn' hq ho hs hd hk horig
     obtain ⟨x, rfl⟩ := hs
-    rw [← pow_two x] at hn' he hy h3
+    rw [← pow_two x] at hn' he hy h3 hpp hct
     rw [← pow_two y] at hy
     have hx : 0 < x := Nat.pos_of_ne_zero (by intro h; simp [h] at hn')
     have hyo := (oddSigmaSquare hx.ne').2
     rw [hy, Nat.odd_pow_iff (by decide : (2 : ℕ) ≠ 0)] at hyo
     rw [hy, ← pow_mul, ← pow_mul] at he
-    exact (h₁ x y _ hx hyo hy rfl h3 he).elim
+    exact (h₁ x y _ hx hyo hy rfl h3 hpp hct he).elim
 
 end OMA.R_mse_1402023_R2
