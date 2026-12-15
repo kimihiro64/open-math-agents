@@ -23,7 +23,13 @@ import Mathlib.Tactic.GCongr
     divisors and a single congruence between the odd parts.
     For odd primes q with q*(q-1) dividing the divisor count, supportLift
     detects a change of exponent at a larger prime whenever the prime q
-    divides just one of the two inputs. -/
+    divides just one of the two inputs.
+
+    OrderGap.pairedOrders applies across all four cases for k at least 48.
+    Removing the common parts of geometric sums gives a large divisor R.
+    Each prime dividing R forces nontrivial orders at a base that gains
+    exponent and a separate base that loses exponent. H1 includes this
+    restriction since its surviving divisor counts already meet the bound. -/
 
 -- Credit: @kimihiro64
 -- Uses: #593690
@@ -3841,8 +3847,878 @@ theorem oddPartCriterion {n a b u v : ℕ} (hn : 0 < n)
 
 end TwoPower
 
+namespace OrderGap
+
+theorem blockSum (p t m : ℕ) :
+    (∑ i ∈ Finset.range (t*m), p^i) =
+      (∑ i ∈ Finset.range m, (p^t)^i) * (∑ i ∈ Finset.range t, p^i) := by
+  induction m with
+  | zero => simp
+  | succ m ih =>
+    rw [Nat.mul_succ, Finset.sum_range_add, ih, Finset.sum_range_succ (fun i => (p^t)^i)]
+    simp_rw [pow_add p (t*m)]
+    rw [← Finset.mul_sum, add_mul, pow_mul]
+
+theorem rows {x k : ℕ} (hx : 0 < x) (U : Finset ℕ) (hpr : ∀ p ∈ U, Nat.Prime p) (hU : x.primeFactors ⊆ U) :
+    σ 1 (x^k) = ∏ p ∈ U, σ 1 (p^(x.factorization p*k)) := by
+  induction x using Nat.recOnPrimeCoprime with
+  | zero => omega
+  | prime_pow p a hp =>
+    by_cases ha : a = 0
+    · simp [ha]
+    have hpU := hU (Nat.mem_primeFactors.mpr ⟨hp,dvd_pow_self _ ha,pow_ne_zero _ hp.ne_zero⟩)
+    rw [Finset.prod_eq_single_of_mem p hpU]
+    · rw [← pow_mul,Nat.factorization_pow,Finsupp.smul_apply,hp.factorization,
+        Finsupp.single_eq_same,smul_eq_mul,mul_one]
+    intro r _ hr
+    rw [Nat.factorization_pow,Finsupp.smul_apply,hp.factorization,Finsupp.single_eq_of_ne hr]
+    simp
+  | coprime a b ha hb hc ia ib =>
+    have hU' := hU
+    rw [Nat.primeFactors_mul (by omega) (by omega)] at hU'
+    have hA : a.primeFactors ⊆ U := Finset.Subset.trans Finset.subset_union_left hU'
+    have hB : b.primeFactors ⊆ U := Finset.Subset.trans Finset.subset_union_right hU'
+    rw [mul_pow,isMultiplicative_sigma.map_mul_of_coprime (hc.pow _ _),
+      ia (by omega) hA,ib (by omega) hB,← Finset.prod_mul_distrib]
+    refine Finset.prod_congr rfl ?_
+    intro p hpU
+    rw [Nat.factorization_mul (by omega) (by omega),Finsupp.add_apply]
+    have hp := hpr p hpU
+    by_cases hd : p ∣ a
+    · have hh := hp.coprime_iff_not_dvd.mp (hc.of_dvd_left hd)
+      simp [Nat.factorization_eq_zero_of_not_dvd hh]
+    simp [Nat.factorization_eq_zero_of_not_dvd hd]
+
+theorem subtractBoth (a b d : ℕ) : a.gcd (b+d*a) = a.gcd b := by
+  have h : ∀ c : ℕ, c ∣ a → (c ∣ b+d*a ↔ c ∣ b) := by
+    intro c hc
+    exact Nat.dvd_add_left (dvd_mul_of_dvd_right hc d)
+  apply Nat.dvd_antisymm
+  · exact Nat.dvd_gcd (Nat.gcd_dvd_left _ _) ((h _ (Nat.gcd_dvd_left _ _)).mp
+      (Nat.gcd_dvd_right _ _))
+  exact Nat.dvd_gcd (Nat.gcd_dvd_left _ _) ((h _ (Nat.gcd_dvd_left _ _)).mpr
+    (Nat.gcd_dvd_right _ _))
+
+theorem prod_divisors_sq (n : ℕ) :
+    (∏ d ∈ n.divisors, d ^ 2) = n ^ σ 0 n := by
+  rw [ArithmeticFunction.sigma_zero_apply]
+  calc
+    (∏ d ∈ n.divisors, d ^ 2) =
+        (∏ d ∈ n.divisors, d) * (∏ d ∈ n.divisors, n / d) := by
+      rw [Nat.prod_div_divisors n (fun d => d), ← Finset.prod_mul_distrib]
+      simp only [pow_two]
+    _ = n ^ n.divisors.card := by
+      rw [← Finset.prod_mul_distrib]
+      rw [← Finset.prod_const]
+      exact Finset.prod_congr rfl fun d hd => Nat.mul_div_cancel' (Nat.mem_divisors.mp hd).1
+
+
+theorem strictGrowth (n m : ℕ) (hn : n ≠ 0) (hm1 : 1 < m) :
+    m * σ 1 n < σ 1 (n * m) := by
+  have hm : m ≠ 0 := by omega
+  let e : ℕ ↪ ℕ := ⟨(m * ·), fun _ _ h => Nat.eq_of_mul_eq_mul_left (Nat.pos_of_ne_zero hm) h⟩
+  have hsubset : n.divisors.map e ⊆ (n * m).divisors := by
+    intro a ha
+    obtain ⟨d, hd, rfl⟩ := Finset.mem_map.mp ha
+    refine Nat.mem_divisors.mpr ⟨?_, mul_ne_zero hn hm⟩
+    rw [mul_comm n m]
+    exact Nat.mul_dvd_mul_left m (Nat.dvd_of_mem_divisors hd)
+  calc
+    m * σ 1 n = ∑ d ∈ n.divisors.map e, d := by
+      simp only [sigma_one_apply, Finset.mul_sum, Finset.sum_map]
+      rfl
+    _ < σ 1 (n * m) := by
+      have hh : 1 ∉ n.divisors.map e := by
+        intro h
+        obtain ⟨d,_,hd⟩ := Finset.mem_map.mp h
+        change m*d=1 at hd
+        have := Nat.eq_one_of_dvd_one (show m ∣ 1 from ⟨d,hd.symm⟩)
+        omega
+      have hi : insert 1 (n.divisors.map e) ⊆ (n*m).divisors :=
+        Finset.insert_subset (Nat.mem_divisors.mpr ⟨one_dvd _,mul_ne_zero hn hm⟩) hsubset
+      rw [sigma_one_apply]
+      apply lt_of_lt_of_le _ (Finset.sum_le_sum_of_subset (f:=fun d => d) hi)
+      rw [Finset.sum_insert hh]
+      omega
+
+private theorem sigma_two_pow (b : ℕ) : σ 1 (2 ^ b) = 2 ^ (b + 1) - 1 := by
+  rw [ArithmeticFunction.sigma_one_apply_prime_pow Nat.prime_two]
+  have h := geom_sum_mul_add (1 : ℕ) (b + 1)
+  simp only [Nat.reduceAdd, mul_one] at h
+  omega
+
+private theorem strict_product {x y : ℕ} (hx : 1 < x) (hy : 1 < y) :
+    2 * (x * y) - 1 < (2 * y - 1) * (2 * x - 1) := by
+  have hx' : 1 ≤ 2 * x := by omega
+  have hy' : 1 ≤ 2 * y := by omega
+  have hxy' : 1 ≤ 2 * (x * y) := Nat.succ_le_iff.mpr (by positivity)
+  zify [hx', hy', hxy']
+  have hp : (0 : ℤ) < ((x : ℤ) - 1) * ((y : ℤ) - 1) :=
+    mul_pos (by omega) (by omega)
+  nlinarith
+
+theorem odd_of_perfect_identity {n k : ℕ} (hn : 0 < n) (hk : 0 < k)
+    (h : σ 1 ((2 * n) ^ k) = (2 ^ (k + 1) - 1) * σ 1 (n ^ k)) : Odd n := by
+  obtain ⟨a, m, hm, rfl⟩ := Nat.exists_eq_two_pow_mul_odd hn.ne'
+  by_cases ha : a = 0
+  · simpa [ha] using hm
+  have hcop : (2 : ℕ).Coprime m := by
+    rw [Nat.prime_two.coprime_iff_not_dvd, ← even_iff_two_dvd, Nat.not_even_iff_odd]
+    exact hm
+  have hmpos : 0 < m := by
+    by_contra! h
+    have : m = 0 := by omega
+    simp [this] at hm
+  have hs : 0 < σ 1 (m ^ k) := ArithmeticFunction.sigma_pos _ _ (pow_ne_zero _ hmpos.ne')
+  have htwon : 2 * (2 ^ a * m) = 2 ^ (a + 1) * m := by rw [pow_succ]; ring
+  have hleft : σ 1 ((2 * (2 ^ a * m)) ^ k) =
+      (2 ^ ((a + 1) * k + 1) - 1) * σ 1 (m ^ k) := by
+    rw [htwon, mul_pow, ← pow_mul,
+      ArithmeticFunction.isMultiplicative_sigma.map_mul_of_coprime
+        ((hcop.pow_left ((a + 1) * k)).pow_right k), sigma_two_pow]
+  have hright : σ 1 ((2 ^ a * m) ^ k) =
+      (2 ^ (a * k + 1) - 1) * σ 1 (m ^ k) := by
+    rw [mul_pow, ← pow_mul,
+      ArithmeticFunction.isMultiplicative_sigma.map_mul_of_coprime
+        ((hcop.pow_left (a * k)).pow_right k), sigma_two_pow]
+  rw [hleft, hright, ← mul_assoc] at h
+  have hh := (Nat.mul_right_cancel hs h)
+  have hX : 1 < (2 : ℕ) ^ (a * k) := one_lt_pow₀ (by decide) (Nat.mul_ne_zero ha hk.ne')
+  have hY : 1 < (2 : ℕ) ^ k := one_lt_pow₀ (by decide) hk.ne'
+  have hgap := strict_product hX hY
+  rw [← pow_add, ← Nat.add_one_mul, ← pow_succ', ← pow_succ', ← pow_succ'] at hgap
+  exact (hgap.ne hh).elim
+
+theorem threeLower {k : ℕ} (hk : 0 < k) : 2^(k+1)-1 ≤ (3:ℕ)^k := by
+  induction k, hk using Nat.le_induction with
+  | base => decide
+  | succ k h ih =>
+    rw [pow_succ 2 (k+1),pow_succ 3]
+    have : 0 < (3:ℕ)^k := by positivity
+    omega
+
+theorem divides {n : ℕ} (hn : 0 < n)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2))
+    (hd : n ∣ σ 1 n) : Odd n ∧ n.Perfect := by
+  rw [prod_divisors_sq] at he
+  have hk := sigma_pos 0 n hn.ne'
+  have hn1 := sigma_pos 1 (n^σ 0 n) (pow_ne_zero _ hn.ne')
+  have hs := sigma_pos 1 n hn.ne'
+  obtain ⟨t,ht⟩ := hd
+  have tpos : 0 < t := Nat.pos_of_ne_zero (by intro h;simp [ht,h] at hs)
+  have ht1 : t ≠ 1 := by
+    intro h
+    rw [ht,h,mul_one] at he
+    have h' := Nat.eq_of_mul_eq_mul_right hn1 ((one_mul _).trans he)
+    have hu := one_lt_pow₀ (by decide : 1 < (2:ℕ)) hk.ne'
+    rw [pow_succ] at h'
+    omega
+  have hlt := strictGrowth (n^σ 0 n) (t^σ 0 n) (pow_ne_zero _ hn.ne')
+    (one_lt_pow₀ (show 1 < t by omega) hk.ne')
+  rw [← mul_pow,← ht,he] at hlt
+  have hm := (Nat.mul_lt_mul_right hn1).mp hlt
+  have ht2 : t=2 := by
+    by_contra h
+    exact hm.not_ge ((threeLower hk).trans (Nat.pow_le_pow_left (by omega : 3 ≤ t) _))
+  rw [ht2,mul_comm] at ht
+  rw [ht] at he
+  exact ⟨odd_of_perfect_identity hn hk he,
+    (Nat.perfect_iff_sum_divisors_eq_two_mul hn).mpr (by rwa [← sigma_one_apply])⟩
+
+theorem countDvd {n p : ℕ} (hn : 0 < n) :
+    n.factorization p + 1 ∣ σ 0 n := by
+  by_cases hp : p ∈ n.primeFactors
+  · rw [sigma_zero_apply,Nat.card_divisors hn.ne']
+    exact Finset.dvd_prod_of_mem (fun p => n.factorization p + 1) hp
+  have hf : n.factorization p = 0 := by
+    by_contra h
+    exact hp (by rwa [← Nat.support_factorization,Finsupp.mem_support_iff])
+  simp [hf]
+
+theorem avoidRow {p q t : ℕ} (hq : q.Prime) (ht : 0 < t)
+    (hcop : t.Coprime (q * (q-1))) : ¬ q ∣ ∑ j ∈ Finset.range t, p ^ j := by
+  let _ : Fact q.Prime := ⟨hq⟩
+  intro hd
+  have hz : (∑ j ∈ Finset.range t, (p : ZMod q) ^ j) = 0 := by
+    have h := (ZMod.natCast_eq_zero_iff (∑ j ∈ Finset.range t, p ^ j) q).mpr hd
+    simpa only [Nat.cast_sum, Nat.cast_pow] using h
+  have hp : (p : ZMod q) ^ t = 1 := by
+    have hh := geom_sum_mul (p : ZMod q) t
+    rw [hz, zero_mul] at hh
+    exact sub_eq_zero.mp hh.symm
+  have hu : (p : ZMod q) ≠ 0 := by
+    intro h
+    rw [h, zero_pow ht.ne'] at hp
+    exact zero_ne_one hp
+  have hf := ZMod.pow_card_sub_one_eq_one hu
+  have hord : orderOf (p : ZMod q) ∣ Nat.gcd t (q-1) :=
+    Nat.dvd_gcd (orderOf_dvd_of_pow_eq_one hp) (orderOf_dvd_of_pow_eq_one hf)
+  rw [(Nat.Coprime.of_dvd_right (dvd_mul_left _ _) hcop).gcd_eq_one] at hord
+  have hp1 := orderOf_eq_one_iff.mp (Nat.eq_one_of_dvd_one hord)
+  rw [hp1] at hz
+  have htq : q ∣ t := (ZMod.natCast_eq_zero_iff t q).mp (by simpa using hz)
+  exact (hq.coprime_iff_not_dvd.mp (Nat.Coprime.of_dvd_right (dvd_mul_right _ _) hcop).symm) htq
+
+theorem doubleRow (q b j : ℕ) :
+    ∃ c : ℕ, 2*(∑ i ∈ Finset.range (j+1), (1+q*b)^i) =
+      (j+1)*(2+j*q*b)+q^2*c := by
+  induction j with
+  | zero => exact ⟨0,by simp⟩
+  | succ j ih =>
+    obtain ⟨c,hc⟩ := ih
+    refine ⟨c*(1+q*b)+(j+1)*j*b^2,?_⟩
+    rw [Finset.sum_range_succ']
+    simp_rw [pow_succ]
+    rw [← Finset.sum_mul,pow_zero,mul_add,← mul_assoc,hc]
+    ring
+
+theorem stripPrimeLength {q p : ℕ} (hq : q.Prime) (ho : Odd q)
+    (hd : q ∣ ∑ i ∈ Finset.range q, p^i) :
+    ∃ z : ℕ, q.Coprime z ∧ (∑ i ∈ Finset.range q, p^i) = q*z := by
+  let _ : Fact q.Prime := ⟨hq⟩
+  have hz : (∑ j ∈ Finset.range q, (p : ZMod q) ^ j) = 0 := by
+    have h := (ZMod.natCast_eq_zero_iff (∑ j ∈ Finset.range q, p ^ j) q).mpr hd
+    simpa only [Nat.cast_sum, Nat.cast_pow] using h
+  have hp : (p:ZMod q) = 1 := by
+    have h := geom_sum_mul (p:ZMod q) q
+    rw [hz,zero_mul,ZMod.pow_card] at h
+    exact sub_eq_zero.mp h.symm
+  have hv := congrArg ZMod.val hp
+  rw [ZMod.val_natCast,ZMod.val_one] at hv
+  let b := p/q
+  have hpb : p=1+q*b := by rw [← hv];exact (Nat.mod_add_div _ _).symm
+  obtain ⟨z,hz'⟩ := hd
+  refine ⟨z,hq.coprime_iff_not_dvd.mpr ?_,hz'⟩
+  obtain ⟨c,hc⟩ := doubleRow q b (q-1)
+  rw [Nat.sub_add_cancel hq.one_lt.le,← hpb,hz'] at hc
+  have hh : 2*z=2+q*((q-1)*b+c) := by
+    apply Nat.eq_of_mul_eq_mul_left hq.pos
+    calc
+      _ = 2*(q*z) := by ring
+      _ = _ := hc.trans (by ring)
+  intro hd'
+  have hh' := dvd_mul_of_dvd_right hd' 2
+  rw [hh] at hh'
+  have ht : q ∣ 2 := (Nat.dvd_add_left (dvd_mul_right q _)).mp hh'
+  have h2 := (Nat.prime_dvd_prime_iff_eq hq Nat.prime_two).mp ht
+  rw [Nat.odd_iff] at ho
+  omega
+
+theorem nearDivisor {q p t : ℕ} (hq : q.Prime) (ho : Odd q) (ht : 0 < t)
+    (hc : (p:ZMod q) = 1) :
+    ∃ d y : ℕ, d ∣ t ∧ q.Coprime y ∧ (∑ i ∈ Finset.range t, p^i) = d*y := by
+  induction t using Nat.strong_induction_on generalizing p with
+  | h t ih =>
+    by_cases hd : q ∣ t
+    · obtain ⟨j,hj⟩ := hd
+      have hj0 : 0 < j := Nat.pos_of_ne_zero (fun h => by rw [hj,h,mul_zero] at ht;omega)
+      have hjt : j < t := by rw [hj];exact lt_mul_of_one_lt_left hj0 hq.one_lt
+      have hcj : (↑(p^q):ZMod q) = 1 := by rw [Nat.cast_pow,hc,one_pow]
+      obtain ⟨d,y,hd,hy,he⟩ := ih j hjt (p:=p^q) hj0 hcj
+      rw [hj,blockSum,he]
+      by_cases hv : q ∣ ∑ i ∈ Finset.range q, p^i
+      · obtain ⟨z,hz,hz'⟩ := stripPrimeLength hq ho hv
+        refine ⟨q*d,y*z,Nat.mul_dvd_mul (dvd_refl q) hd,hy.mul_right hz,?_⟩
+        rw [hz'];ring
+      exact ⟨d,y*(∑ i ∈ Finset.range q, p^i),hd.trans (dvd_mul_left j q),
+        hy.mul_right (hq.coprime_iff_not_dvd.mpr hv),mul_assoc _ _ _⟩
+    refine ⟨1,_,one_dvd _,hq.coprime_iff_not_dvd.mpr ?_,(one_mul _).symm⟩
+    intro h
+    apply hd
+    rw [← ZMod.natCast_eq_zero_iff] at h ⊢
+    simpa [Nat.cast_sum,hc] using h
+
+theorem overflows {q H L z : ℕ} (hH : 0 < H) (hq : q.Prime)
+    (hr : q ∣ H / H.gcd L) (hz : q.Coprime z) (hd : H ∣ L*z) : False := by
+  have hg : 0 < H.gcd L := Nat.gcd_pos_of_pos_left _ hH
+  have hc := Nat.coprime_div_gcd_div_gcd hg
+  have h : H / H.gcd L ∣ L / H.gcd L * z := by
+    apply Nat.dvd_of_mul_dvd_mul_left hg
+    rw [Nat.mul_div_cancel' (Nat.gcd_dvd_left _ _),← mul_assoc,
+      Nat.mul_div_cancel' (Nat.gcd_dvd_right _ _)]
+    exact hd
+  exact hq.coprime_iff_not_dvd.mp hz (hr.trans (hc.dvd_of_dvd_mul_left h))
+
+theorem outside {H L : ℕ} (hL : 0 < L) (h : L < H) :
+    1 < H / H.gcd L ∧ H ≤ (H / H.gcd L)*L := by
+  have hh : H ≤ (H / H.gcd L)*L := by
+    calc
+      H = H / H.gcd L * H.gcd L := (Nat.div_mul_cancel (Nat.gcd_dvd_left H L)).symm
+      _ ≤ _ := Nat.mul_le_mul_left _ (Nat.le_of_dvd hL (Nat.gcd_dvd_right _ _))
+  refine ⟨?_,hh⟩
+  by_contra! hx
+  have := hh.trans (Nat.mul_le_mul_right L hx)
+  rw [one_mul] at this
+  exact h.not_ge this
+
+theorem oddSigmaOddBase {x : ℕ} (hx : Odd x) :
+    Odd (σ 1 x) ↔ Odd (σ 0 x) := by
+  rw [sigma_one_apply, sigma_zero_apply, Nat.odd_iff, Nat.odd_iff, Finset.sum_nat_mod]
+  have h : ∀ d ∈ x.divisors, d % 2 = 1 :=
+    fun d hd => Nat.odd_iff.mp (hx.of_dvd_nat (Nat.mem_divisors.mp hd).1)
+  rw [Finset.sum_congr rfl h]
+  simp
+
+theorem squareOfOddTau {x : ℕ} (h : Odd (σ 0 x)) : IsSquare x := by
+  induction x using Nat.recOnPrimeCoprime with
+  | zero => exact ⟨0, by simp⟩
+  | prime_pow p i hp =>
+    rw [sigma_zero_apply_prime_pow hp, Nat.odd_iff] at h
+    exact ⟨p ^ (i / 2), by rw [← pow_add, show i / 2 + i / 2 = i by omega]⟩
+  | coprime a b _ _ hab ia ib =>
+    rw [isMultiplicative_sigma.map_mul_of_coprime hab, Nat.odd_mul] at h
+    exact (ia h.1).mul (ib h.2)
+
+theorem oddSigmaSquare {x : ℕ} (hx : x ≠ 0) :
+    Odd (σ 0 (x ^ 2)) ∧ Odd (σ 1 (x ^ 2)) := by
+  induction x using Nat.recOnPrimeCoprime with
+  | zero => contradiction
+  | prime_pow p i hp =>
+    rw [← pow_mul]
+    have ht : Odd (σ 0 (p ^ (i * 2))) := by
+      rw [sigma_zero_apply_prime_pow hp, Nat.odd_iff]; omega
+    refine ⟨ht, ?_⟩
+    rcases hp.eq_two_or_odd with rfl | ho
+    · rw [sigma_one_apply_prime_pow hp, Nat.odd_iff]
+      have h := geom_sum_mul_add (1 : ℕ) (i * 2 + 1)
+      simp only [Nat.reduceAdd, mul_one, pow_succ] at h
+      omega
+    · exact (oddSigmaOddBase (Nat.odd_iff.mpr ho).pow).mpr ht
+  | coprime a b ha hb hab ia ib =>
+    have h₁ := ia (by omega)
+    have h₂ := ib (by omega)
+    rw [mul_pow, isMultiplicative_sigma.map_mul_of_coprime (hab.pow 2 2),
+      isMultiplicative_sigma.map_mul_of_coprime (hab.pow 2 2)]
+    exact ⟨h₁.1.mul h₂.1, h₁.2.mul h₂.2⟩
+
+
+theorem imageOdd {n : ℕ} (hn : 0 < n)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (n^σ 0 n)) :
+    Odd (σ 0 (σ 1 n ^ σ 0 n)) := by
+  have hs := sigma_pos 1 n hn.ne'
+  rcases Nat.even_or_odd (σ 0 n) with h|h
+  · obtain ⟨b,hb⟩ := h
+    rw [hb,← mul_two,pow_mul]
+    exact (oddSigmaSquare (pow_ne_zero _ hs.ne')).1
+  obtain ⟨x,hx⟩ := squareOfOddTau h
+  have hx0 : x ≠ 0 := by intro hh;simp [hx,hh] at hn
+  rw [← pow_two] at hx
+  have hso : Odd (σ 1 n) := by rw [hx];exact (oddSigmaSquare hx0).2
+  apply (oddSigmaOddBase hso.pow).mp
+  rw [he,Nat.odd_mul]
+  constructor
+  · rw [pow_succ,Nat.odd_iff]
+    have : 0 < (2:ℕ)^(σ 0 n) := by positivity
+    omega
+  rw [hx,pow_right_comm]
+  exact (oddSigmaSquare (pow_ne_zero _ hx0)).2
+
+theorem twice (i : ℕ) : 2*i ≤ 2^i := by
+    induction i with
+    | zero => simp
+    | succ i ih =>
+      rw [pow_succ]
+      have hp : 1 ≤ (2:ℕ)^i := Nat.succ_le_of_lt (by positivity)
+      by_cases h0 : i=0
+      · subst i;decide
+      omega
+
+theorem sumUpper (x k : ℕ) (hx : 0 < x) : σ 1 (x^k) ≤ (σ 0 x)*x^k := by
+  induction x using Nat.recOnPrimeCoprime with
+  | zero => omega
+  | prime_pow p a hp =>
+    by_cases ha : a=0
+    · simp [ha]
+    rw [← pow_mul,sigma_zero_apply_prime_pow hp]
+    apply le_trans _ (Nat.mul_le_mul_right (p^(a*k)) (show 2 ≤ a+1 by omega))
+    rw [sigma_one_apply_prime_pow hp]
+    have h := geom_sum_mul_add (p-1) (a*k+1)
+    rw [Nat.sub_add_cancel hp.one_lt.le,pow_succ] at h
+    apply Nat.le_of_mul_le_mul_right _ (Nat.sub_pos_of_lt hp.one_lt)
+    have := hp.two_le
+    have hle := Nat.mul_le_mul_left (p^(a*k)) hp.two_le
+    zify [hp.one_lt.le] at h hle ⊢
+    nlinarith
+  | coprime a b ha hb hc ia ib =>
+    rw [mul_pow,isMultiplicative_sigma.map_mul_of_coprime (hc.pow _ _),
+      isMultiplicative_sigma.map_mul_of_coprime hc,mul_mul_mul_comm]
+    exact Nat.mul_le_mul (ia (by omega)) (ib (by omega))
+
+theorem boundBase {n k s : ℕ} (hn : 0 < n) (hs : 0 < s) (hk : k=σ 0 n)
+    (he : σ 1 (s^k) = (2^(k+1)-1)*σ 1 (n^k)) : s ≤ 4*n := by
+  have hk0 : 0 < k := by rw [hk];exact sigma_pos 0 n hn.ne'
+  have hx : s^k ≤ σ 1 (s^k) := by
+    rw [sigma_one_apply]
+    exact Finset.single_le_sum (f:=fun d => d) (fun _ _ => Nat.zero_le _)
+      (Nat.mem_divisors.mpr ⟨dvd_refl _,pow_ne_zero _ hs.ne'⟩)
+  have hlt : s^k ≤ (4*n)^k := by
+    calc
+      _ ≤ σ 1 (s^k) := hx
+      _ = _ := he
+      _ ≤ 2^(k+1)*((σ 0 n)*n^k) := Nat.mul_le_mul (Nat.sub_le _ _) (sumUpper n k hn)
+      _ = 2^k*(2*k)*n^k := by rw [← hk,pow_succ];ring
+      _ ≤ 2^k*2^k*n^k := Nat.mul_le_mul_right _ (Nat.mul_le_mul_left _ (twice k))
+      _ = _ := by rw [← mul_pow,← mul_pow,show (2:ℕ)*2=4 by decide]
+  exact le_of_not_gt fun h => hlt.not_gt (Nat.pow_lt_pow_left h hk0.ne')
+
+theorem singleBudget {a b k c p : ℕ} (hp : Nat.Prime p) (_hk : 0 < k)
+    (hc : k*k+1 ≤ 2^c) (h : b < a) (hb : b < k) :
+    a*k+1 ≤ (p^(a-b))^c := by
+  have hg (d : ℕ) : d*(k*k)+1 ≤ (k*k+1)^d := by
+    induction d with
+    | zero => simp
+    | succ d ih =>
+      rw [pow_succ, Nat.succ_mul]
+      have h0 : 1 ≤ (k*k+1)^d := Nat.succ_le_of_lt (by positivity)
+      nlinarith [Nat.mul_le_mul_right (k*k) h0]
+  have ha : a ≤ (a-b)*k := by
+    have hl := Nat.mul_le_mul_left (a-b) (show b+1 ≤ k from hb)
+    rw [Nat.mul_add,mul_one] at hl
+    have := Nat.le_mul_of_pos_left b (Nat.sub_pos_of_lt h)
+    omega
+  have hle := Nat.add_le_add_right (Nat.mul_le_mul_right k ha) 1
+  rw [mul_assoc] at hle
+  rw [pow_right_comm]
+  exact hle.trans ((hg _).trans (Nat.pow_le_pow_left (hc.trans (Nat.pow_le_pow_left hp.two_le _)) _))
+
+theorem cofactorSize {x y : ℕ} (hx : 0 < x) (_hy : 0 < y)
+    (hd : ¬ x ∣ y) (h : y ≤ 4*x) :
+    2 ≤ x/x.gcd y ∧ y/y.gcd x ≤ (x/x.gcd y)^3 := by
+  let g := x.gcd y
+  have hg : 0 < g := Nat.gcd_pos_of_pos_left _ hx
+  have he : g*(x/g) = x := Nat.mul_div_cancel' (Nat.gcd_dvd_left _ _)
+  have he' : g*(y/g) = y := Nat.mul_div_cancel' (Nat.gcd_dvd_right _ _)
+  have h2 : 2 ≤ x/g := by
+    by_contra! h
+    have hl : ∀ t : ℕ, t < 2 → t=0 ∨ t=1 := by omega
+    rcases hl (x/g) h with ht|ht
+    · rw [ht,mul_zero] at he;omega
+    rw [ht,mul_one] at he
+    exact hd (he ▸ (show g ∣ y from Nat.gcd_dvd_right _ _))
+  refine ⟨h2,?_⟩
+  rw [Nat.gcd_comm y x]
+  have hh : y/g ≤ 4*(x/g) := by
+    apply Nat.le_of_mul_le_mul_left _ hg
+    rw [he',mul_left_comm,he];exact h
+  exact hh.trans (by
+    rw [pow_succ]
+    exact Nat.mul_le_mul_right _ (show 4 ≤ (x/g)^2 by nlinarith))
+
+theorem budget {k : ℕ} (hk : 48 ≤ k) : k*k+1 ≤ 2^(k/4) := by
+  have h (t : ℕ) (ht : 12 ≤ t) : 16*(t+1)^2 ≤ 2^t := by
+    induction t, ht using Nat.le_induction with
+    | base => decide
+    | succ t ht ih =>
+      rw [pow_succ 2 t]
+      nlinarith
+  have hle : k+1 ≤ 4*(k/4+1) := by omega
+  apply le_trans _ (h (k/4) (by omega))
+  nlinarith [Nat.pow_le_pow_left hle 2]
+
+theorem lengthOdd {x : ℕ} (hx : 0 < x) (p : ℕ) :
+    Odd (x.factorization p * σ 0 x + 1) := by
+  apply Nat.odd_iff.mpr
+  rw [Nat.add_mod,Nat.mul_mod]
+  rcases Nat.even_or_odd (σ 0 x) with h|h
+  · rw [Nat.even_iff] at h
+    simp [h]
+  have hh := h.of_dvd_nat (countDvd (p:=p) hx)
+  rw [Nat.odd_iff] at h hh
+  rw [h,mul_one]
+  omega
+
+/- In any counterexample with divisor count at least 48, a large divisor R
+of the input divisor sum at exponent k has the following property. Every
+prime factor of R witnesses nontrivial orders at two distinct bases, one
+losing exponent and the other gaining it. The same R works for every c. -/
+set_option maxHeartbeats 3200000 in
+theorem pairedOrders {n : ℕ} (hn : 0 < n)
+    (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2))
+    (hbad : ¬(Odd n ∧ n.Perfect)) (h48 : 48 ≤ σ 0 n) :
+    let s := σ 1 n
+    let k := σ 0 n
+    2 ≤ n/n.gcd s ∧ ∃ R : ℕ, 1 < R ∧ R ∣ σ 1 (n^k) ∧
+      (∀ c : ℕ, k*k+1 ≤ 2^c → 4*c ≤ k → (n/n.gcd s)^(k-4*c) < R) ∧
+      ∀ q : ℕ, q.Prime → q ∣ R → ∃ p r : ℕ, p.Prime ∧ r.Prime ∧ p ≠ r ∧
+        s.factorization p < n.factorization p ∧ n.factorization r < s.factorization r ∧
+        1 < orderOf (p:ZMod q) ∧ orderOf (p:ZMod q) ∣ n.factorization p*k+1 ∧
+        orderOf (p:ZMod q) ∣ q-1 ∧
+        1 < orderOf (r:ZMod q) ∧ orderOf (r:ZMod q) ∣ s.factorization r*k+1 ∧
+        orderOf (r:ZMod q) ∣ q-1 := by
+  let block (p k : ℕ) : ℕ := ∑ i ∈ Finset.range k, p^i
+
+  have shift (p a d : ℕ) : block p (d+a) = block p d + p^d * block p a := by
+    unfold block
+    rw [Finset.sum_range_add,Finset.mul_sum]
+    simp_rw [pow_add]
+
+  have meet (p a b : ℕ) : (block p a).gcd (block p b) = block p (a.gcd b) := by
+    induction hm : a+b using Nat.strong_induction_on generalizing a b with
+    | h m ih =>
+      have hle (i j : ℕ) (hij : i ≤ j) (hijm : i+j=m) :
+          (block p i).gcd (block p j) = block p (i.gcd j) := by
+        by_cases h0 : i=0
+        · simp [h0,block]
+        let d := j-i
+        have hd : j=d+i := by unfold d; omega
+        have ht := ih (i+d) (by omega) i d rfl
+        have he : i.gcd (d+i) = i.gcd d := by simp
+        rw [hd,shift,subtractBoth,he,ht]
+      rcases le_total a b with h|h
+      · exact hle a b h hm
+      rw [Nat.gcd_comm,Nat.gcd_comm a b]
+      exact hle b a h (by omega)
+
+  let row (k p a : ℕ) : ℕ := block p (a*k+1)
+  let loss (k p a b : ℕ) : ℕ := block p ((a*k+1).gcd (b*k+1))
+  let part (k p a b : ℕ) : ℕ := row k p a / loss k p a b
+
+  have rowPos (k p a : ℕ) : 0 < row k p a := by
+    unfold row block
+    apply Finset.sum_pos'
+    · intros;omega
+    exact ⟨0,Finset.mem_range.mpr (by omega),by simp⟩
+
+  have lossGcd (k p a b : ℕ) :
+      loss k p a b = (row k p a).gcd (row k p b) := (meet p _ _).symm
+
+  have rowSplit (k p a b : ℕ) : row k p a = loss k p a b * part k p a b := by
+    unfold part
+    rw [lossGcd,Nat.mul_div_cancel' (Nat.gcd_dvd_left _ _)]
+
+  have lossPos (k p a b : ℕ) : 0 < loss k p a b := by
+    rw [lossGcd]
+    exact Nat.gcd_pos_of_pos_left _ (rowPos _ _ _)
+
+  have partPos (k p a b : ℕ) : 0 < part k p a b := by
+    have h := rowPos k p a
+    rw [rowSplit k p a b] at h
+    exact Nat.pos_of_mul_pos_left h
+
+  let leftPart (s n k p : ℕ) := part k p (s.factorization p) (n.factorization p)
+
+  let rising (U : Finset ℕ) (x y k : ℕ) : ℕ :=
+    ∏ p ∈ U.filter (fun r => y.factorization r < x.factorization r), leftPart x y k p
+
+  have pack {x y k : ℕ} (hx : 0 < x) (hy : 0 < y)
+      (U : Finset ℕ) (hu : ∀ p ∈ U, Nat.Prime p) (hX : x.primeFactors ⊆ U) :
+      σ 1 (x^k) ∣ σ 1 ((x.gcd y)^k) * rising U x y k := by
+    have hg : 0 < x.gcd y := Nat.gcd_pos_of_pos_left _ hx
+    have hG : (x.gcd y).primeFactors ⊆ U := by
+      intro p hp
+      obtain ⟨hpr,hd,_⟩ := Nat.mem_primeFactors.mp hp
+      exact hX (Nat.mem_primeFactors.mpr ⟨hpr,hd.trans (Nat.gcd_dvd_left _ _),hx.ne'⟩)
+    unfold rising
+    rw [rows hx U hu hX,rows hg U hu hG,Finset.prod_filter,← Finset.prod_mul_distrib]
+    apply Finset.prod_dvd_prod_of_dvd
+    intro p hp
+    have hpr := hu p hp
+    rw [sigma_one_apply_prime_pow hpr,sigma_one_apply_prime_pow hpr,
+      Nat.factorization_gcd hx.ne' hy.ne',Finsupp.inf_apply]
+    change row k p (x.factorization p) ∣ row k p (min (x.factorization p) (y.factorization p)) *
+      (if y.factorization p < x.factorization p then leftPart x y k p else 1)
+    split
+    · next h =>
+        rw [min_eq_right h.le]
+        unfold leftPart
+        conv_lhs => rw [rowSplit k p (x.factorization p) (y.factorization p)]
+        apply Nat.mul_dvd_mul _ (dvd_refl _)
+        rw [lossGcd]
+        exact Nat.gcd_dvd_right _ _
+    next h =>
+      rw [min_eq_left (le_of_not_gt h),mul_one]
+
+  have collision {x y k : ℕ} (hx : 0 < x) (hy : 0 < y) (hk : 0 < k)
+      (he : σ 1 (x^k) ∣ σ 1 (y^k)) (hne : ¬ x ∣ y) :
+      let U := x.primeFactors ∪ y.primeFactors
+      (x / x.gcd y)^k < (rising U x y k).gcd (rising U y x k) := by
+    intro U
+    have hu : ∀ p ∈ U, Nat.Prime p := fun _ hp =>
+      (Finset.mem_union.mp hp).elim Nat.prime_of_mem_primeFactors Nat.prime_of_mem_primeFactors
+    let g := x.gcd y
+    have hg : 0 < g := Nat.gcd_pos_of_pos_left _ hx
+    have hxg : g * (x/g) = x := Nat.mul_div_cancel' (Nat.gcd_dvd_left _ _)
+    have hgt : 1 < x/g := by
+      by_contra! h
+      have hsmall : ∀ t : ℕ, t ≤ 1 → t=0 ∨ t=1 := by omega
+      have hh := hsmall (x/g) h
+      rcases hh with h|h
+      · rw [h,mul_zero] at hxg;omega
+      rw [h,mul_one] at hxg
+      exact hne (hxg ▸ (show g ∣ y from Nat.gcd_dvd_right _ _))
+    have h1 := pack (k:=k) hx hy U hu Finset.subset_union_left
+    have h2 := he.trans (pack hy hx U hu Finset.subset_union_right)
+    rw [Nat.gcd_comm y x] at h2
+    have hd := Nat.dvd_gcd h1 h2
+    rw [Nat.gcd_mul_left] at hd
+    have ht := strictGrowth (g^k) ((x/g)^k) (pow_ne_zero _ hg.ne') (one_lt_pow₀ hgt hk.ne')
+    rw [← mul_pow,hxg,mul_comm] at ht
+    have hpos := sigma_pos 1 (g^k) (pow_ne_zero _ hg.ne')
+    have hr : 0 < rising U x y k := Finset.prod_pos fun _ _ => partPos _ _ _ _
+    have htot := Nat.mul_pos hpos (Nat.gcd_pos_of_pos_left (rising U y x k) hr)
+    exact (Nat.mul_lt_mul_left hpos).mp (ht.trans_le (Nat.le_of_dvd htot hd))
+
+  have criterion {n : ℕ} (hn : 0 < n)
+      (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2)) :
+      let s := σ 1 n
+      let k := σ 0 n
+      let U := n.primeFactors ∪ s.primeFactors
+      Odd n ∧ n.Perfect ↔
+        (rising U n s k).gcd (rising U s n k) ≤ (n / n.gcd s)^k := by
+    intro s k U
+    constructor
+    · rintro ⟨_,hp⟩
+      have hs : s = 2*n := by
+        simp only [s,sigma_one_apply]
+        exact (Nat.perfect_iff_sum_divisors_eq_two_mul hn).mp hp
+      have hlow : rising U n s k = 1 := by
+        have hh : U.filter (fun p => s.factorization p < n.factorization p) = ∅ := by
+          ext p
+          simp [hs,Nat.factorization_mul (by decide : 2 ≠ 0) hn.ne',Finsupp.add_apply]
+        unfold rising
+        rw [hh,Finset.prod_empty]
+      have hg : n.gcd s = n := Nat.gcd_eq_left (by rw [hs]; exact dvd_mul_left _ _)
+      simp [hlow,hg,Nat.div_self hn]
+    intro h
+    apply divides hn he
+    by_contra hd
+    rw [prod_divisors_sq] at he
+    have hv : σ 1 (n^k) ∣ σ 1 (s^k) := by
+      change σ 1 (n^σ 0 n) ∣ σ 1 (σ 1 n^σ 0 n)
+      rw [he]
+      exact dvd_mul_left _ _
+    exact (collision hn (sigma_pos 1 n hn.ne') (sigma_pos 0 n hn.ne') hv hd).not_ge h
+
+  have partDvd (k p a b : ℕ) : part k p a b ∣ row k p a :=
+    ⟨loss k p a b, (rowSplit k p a b).trans (mul_comm _ _)⟩
+
+  let down (x y : ℕ) :=
+    (x.primeFactors ∪ y.primeFactors).filter (fun p => y.factorization p < x.factorization p)
+
+  let lengths (x k : ℕ) (T : Finset ℕ) := ∏ p ∈ T, (x.factorization p*k+1)
+
+  have dropped {x y p : ℕ} (hx : 0 < x) (hy : 0 < y) (hp : p ∈ down x y) :
+      p.Prime ∧ p ∣ x / x.gcd y := by
+    obtain ⟨h,hlt⟩ := Finset.mem_filter.mp hp
+    have hpr : Nat.Prime p :=
+      (Finset.mem_union.mp h).elim Nat.prime_of_mem_primeFactors Nat.prime_of_mem_primeFactors
+    refine ⟨hpr,?_⟩
+    by_contra hn
+    have hg : 0 < x.gcd y := Nat.gcd_pos_of_pos_left _ hx
+    have he : x.gcd y * (x/x.gcd y) = x := Nat.mul_div_cancel' (Nat.gcd_dvd_left _ _)
+    have hu : x / x.gcd y ≠ 0 := by intro hd;rw [hd,mul_zero] at he;omega
+    have hf := congrArg (fun z : ℕ => z.factorization p) he
+    change (x.gcd y * (x/x.gcd y)).factorization p = x.factorization p at hf
+    rw [Nat.factorization_mul hg.ne' hu,Finsupp.add_apply,Nat.factorization_gcd hx.ne' hy.ne',
+      Finsupp.inf_apply,Nat.factorization_eq_zero_of_not_dvd hn,add_zero] at hf
+    exact hlt.not_ge (hf.symm.trans_le (min_le_right _ _))
+
+  have rowCover {x y q p k : ℕ} (ho' : Odd (x.factorization p*k+1)) (hq : q.Prime)
+      (hc : q ∣ leftPart x y k p → (p:ZMod q) = 1) :
+      ∃ z : ℕ, q.Coprime z ∧ leftPart x y k p ∣
+        (x.factorization p*k+1)*z := by
+    by_cases h : q ∣ leftPart x y k p
+    · have hd := h.trans (partDvd k p (x.factorization p) (y.factorization p))
+      rcases hq.eq_two_or_odd with h2|ho
+      · subst q
+        have hh := ho'
+        have ht : (x.factorization p*k+1).Coprime (2*(2-1)) := by
+          simpa using (Nat.coprime_two_right.mpr hh)
+        exact (avoidRow Nat.prime_two (Nat.succ_pos _) ht hd).elim
+      obtain ⟨d,z,hdt,hz,he⟩ := nearDivisor hq (Nat.odd_iff.mpr ho) (Nat.succ_pos (x.factorization p*k)) (hc h)
+      refine ⟨z,hz,(partDvd k p (x.factorization p) (y.factorization p)).trans ?_⟩
+      unfold row block
+      rw [he]
+      exact Nat.mul_dvd_mul hdt (dvd_refl _)
+    exact ⟨_,hq.coprime_iff_not_dvd.mpr h,dvd_mul_left _ _⟩
+
+  have productCover {x y q k : ℕ} (ho : ∀ p, Odd (x.factorization p*k+1)) (hq : q.Prime) (T : Finset ℕ)
+      (hc : ∀ p ∈ T, q ∣ leftPart x y k p → (p:ZMod q) = 1) :
+      ∃ z : ℕ, q.Coprime z ∧ (∏ p ∈ T, leftPart x y k p) ∣ lengths x k T*z := by
+    induction T using Finset.induction_on with
+    | empty => exact ⟨1,by simp,by simp⟩
+    | @insert p T hp ih =>
+      obtain ⟨z,hz,hd⟩ := ih fun _ h => hc _ (Finset.mem_insert_of_mem h)
+      obtain ⟨w,hw,he⟩ := rowCover (y:=y) (ho p) hq (hc p (Finset.mem_insert_self _ _))
+      refine ⟨w*z,hw.mul_right hz,?_⟩
+      unfold lengths at hd ⊢
+      rw [Finset.prod_insert hp,Finset.prod_insert hp,mul_mul_mul_comm]
+      exact Nat.mul_dvd_mul he hd
+
+  have nontrivial {x y q p k : ℕ} (hq : q.Prime) (h : q ∣ leftPart x y k p)
+      (hne : (p:ZMod q) ≠ 1) :
+      1 < orderOf (p:ZMod q) ∧ orderOf (p:ZMod q) ∣ x.factorization p * k + 1 ∧
+        orderOf (p:ZMod q) ∣ q-1 := by
+    let _ : Fact q.Prime := ⟨hq⟩
+    let t := x.factorization p * k + 1
+    have hd := h.trans (partDvd k p (x.factorization p) (y.factorization p))
+    have hh : (∑ i ∈ Finset.range t, (p:ZMod q)^i) = 0 := by
+      rw [← ZMod.natCast_eq_zero_iff] at hd
+      simpa only [row,block,Nat.cast_sum,Nat.cast_pow] using hd
+    have ht : (p:ZMod q)^t = 1 := by
+      have h' := geom_sum_mul (p:ZMod q) t
+      rw [hh,zero_mul] at h'
+      exact sub_eq_zero.mp h'.symm
+    have h0 : (p:ZMod q) ≠ 0 := by
+      intro hz
+      rw [hz,zero_pow (show t ≠ 0 from Nat.succ_ne_zero _)] at ht
+      exact zero_ne_one ht
+    have hdiv := orderOf_dvd_of_pow_eq_one ht
+    have hop := Nat.pos_of_dvd_of_pos hdiv (show 0 < t from Nat.succ_pos _)
+    have ho : orderOf (p:ZMod q) ≠ 1 := fun ha => hne (orderOf_eq_one_iff.mp ha)
+    exact ⟨by omega,hdiv,orderOf_dvd_of_pow_eq_one (ZMod.pow_card_sub_one_eq_one h0)⟩
+
+  have orderWitness {x y k q H L : ℕ} (hq : q.Prime)
+      (ho : ∀ p, Odd (x.factorization p*k+1)) (T : Finset ℕ)
+      (hH : 0 < H) (hd : H ∣ ∏ p ∈ T, leftPart x y k p)
+      (hl : lengths x k T ∣ L) (hr : q ∣ H / H.gcd L) :
+      ∃ p ∈ T, q ∣ leftPart x y k p ∧ 1 < orderOf (p:ZMod q) ∧
+        orderOf (p:ZMod q) ∣ x.factorization p*k+1 ∧ orderOf (p:ZMod q) ∣ q-1 := by
+    by_contra! h
+    have hc : ∀ p ∈ T, q ∣ leftPart x y k p → (p:ZMod q) = 1 := by
+      intro p hp hv
+      by_contra he
+      obtain ⟨ha,hb,hc⟩ := nontrivial hq hv he
+      exact h p hp hv ha hb hc
+    obtain ⟨z,hz,hzd⟩ := productCover ho hq T hc
+    exact overflows hH hq hr hz (hd.trans (hzd.trans (Nat.mul_dvd_mul hl (dvd_refl z))))
+
+  have lengthsPos (x k : ℕ) (T : Finset ℕ) : 0 < lengths x k T :=
+    Finset.prod_pos fun _ _ => Nat.succ_pos _
+
+  have lengthsBound {x y k c : ℕ} (hx : 0 < x) (hy : 0 < y)
+      (hk : 0 < k) (hc : k*k+1 ≤ 2^c)
+      (hb : ∀ p ∈ down x y, y.factorization p < k) :
+      lengths x k (down x y) ≤ (x / x.gcd y)^c := by
+    let d := x / x.gcd y
+    have he : x.gcd y*d=x := Nat.mul_div_cancel' (Nat.gcd_dvd_left _ _)
+    have hd : d ≠ 0 := by intro h;rw [h,mul_zero] at he;omega
+    have ha : down x y ⊆ d.primeFactors := fun p hp => Nat.mem_primeFactors.mpr
+      ⟨(dropped hx hy hp).1,(dropped hx hy hp).2,hd⟩
+    have hh : (∏ p ∈ down x y, p^d.factorization p) ∣ d := by
+      have r := Nat.prod_factorization_pow_eq_self hd
+      rw [Nat.prod_factorization_eq_prod_primeFactors] at r
+      have eq := (Finset.prod_sdiff (f:=fun p => p^d.factorization p) ha).trans r
+      exact ⟨_,eq.symm.trans (mul_comm _ _)⟩
+    apply le_trans _ (Nat.pow_le_pow_left (Nat.le_of_dvd (Nat.pos_of_ne_zero hd) hh) c)
+    rw [← Finset.prod_pow]
+    apply Finset.prod_le_prod (fun _ _ => Nat.zero_le _)
+    intro p hp
+    have h := (Finset.mem_filter.mp hp).2
+    have hh' := congrArg (fun z : ℕ => z.factorization p) he
+    change (x.gcd y*d).factorization p = x.factorization p at hh'
+    rw [Nat.factorization_mul (Nat.gcd_pos_of_pos_left _ hx).ne' hd,Finsupp.add_apply,
+      Nat.factorization_gcd hx.ne' hy.ne',Finsupp.inf_apply,inf_eq_right.mpr h.le] at hh'
+    rw [show d.factorization p = x.factorization p-y.factorization p by omega]
+    exact singleBudget (dropped hx hy hp).1 hk hc h (hb _ hp)
+
+  have bothLengths {n c : ℕ} (hn : 0 < n)
+      (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2))
+      (hbad : ¬(Odd n ∧ n.Perfect)) (hc : σ 0 n * σ 0 n+1 ≤ 2^c) :
+      let s := σ 1 n
+      let k := σ 0 n
+      let d := n/n.gcd s
+      2 ≤ d ∧ lengths n k (down n s) * lengths s k (down s n) ≤ d^(4*c) := by
+    intro s k d
+    have hn' : ¬ n ∣ s := mt (divides hn he) hbad
+    rw [prod_divisors_sq] at he
+    have hs : 0 < s := sigma_pos 1 n hn.ne'
+    have hk : 0 < k := sigma_pos 0 n hn.ne'
+    obtain ⟨h2,h3⟩ := cofactorSize hn hs hn' (boundBase hn hs rfl he)
+    have hb (p : ℕ) : n.factorization p < k := Nat.le_of_dvd hk (countDvd hn)
+    have ha : ∀ p ∈ down n s, s.factorization p < k :=
+      fun p hp => lt_trans (Finset.mem_filter.mp hp).2 (hb p)
+    have hh := Nat.mul_le_mul (lengthsBound hn hs hk hc ha)
+      ((lengthsBound hs hn hk hc (fun p _ => hb p)).trans (Nat.pow_le_pow_left h3 c))
+    refine ⟨h2,hh.trans_eq ?_⟩
+    rw [← pow_mul,← pow_add,show c+3*c=4*c by omega]
+
+  have bothOrders {n c : ℕ} (hn : 0 < n)
+      (he : σ 1 (σ 1 n ^ σ 0 n) = (2 ^ (σ 0 n + 1) - 1) * σ 1 (∏ d ∈ n.divisors, d^2))
+      (hbad : ¬(Odd n ∧ n.Perfect)) (hc : σ 0 n * σ 0 n+1 ≤ 2^c) (hck : 4*c ≤ σ 0 n) :
+      let s := σ 1 n
+      let k := σ 0 n
+      let d := n/n.gcd s
+      let U := n.primeFactors ∪ s.primeFactors
+      let H := (rising U n s k).gcd (rising U s n k)
+      let L := lengths n k (down n s) * lengths s k (down s n)
+      let R := H / H.gcd L
+      2 ≤ d ∧ d^(k-4*c) < R ∧
+      ∀ q : ℕ, q.Prime → q ∣ R →
+        ∃ p r : ℕ, p ∈ down n s ∧ r ∈ down s n ∧ p ≠ r ∧
+          q ∣ leftPart n s k p ∧ q ∣ leftPart s n k r ∧
+          1 < orderOf (p:ZMod q) ∧ orderOf (p:ZMod q) ∣ n.factorization p*k+1 ∧
+          orderOf (p:ZMod q) ∣ q-1 ∧
+          1 < orderOf (r:ZMod q) ∧ orderOf (r:ZMod q) ∣ s.factorization r*k+1 ∧
+          orderOf (r:ZMod q) ∣ q-1 := by
+    intro s k d U H L R
+    have h1 : d^k < H := lt_of_not_ge (mt (criterion hn he).mpr hbad)
+    have h2 : 2 ≤ d ∧ L ≤ d^(4*c) := bothLengths hn he hbad hc
+    have h3 : L < H := (h2.2.trans (Nat.pow_le_pow_right (show 0 < d from lt_of_lt_of_le (by decide) h2.1) hck)).trans_lt h1
+    have h4 : 0 < L := Nat.mul_pos (lengthsPos _ _ _) (lengthsPos _ _ _)
+    have h5 : H ≤ R*L := (outside h4 h3).2
+    refine ⟨h2.1,?_,?_⟩
+    · by_contra! hr
+      have hh := h5.trans (Nat.mul_le_mul hr h2.2)
+      rw [← pow_add,Nat.sub_add_cancel (show 4*c ≤ k from hck)] at hh
+      exact h1.not_ge hh
+    intro q hq hqr
+    have hp : 0 < H := h4.trans h3
+    have hs : 0 < s := sigma_pos _ _ hn.ne'
+    have hso (r : ℕ) : Odd (s.factorization r*k+1) := by
+      rw [prod_divisors_sq] at he
+      have hh := (imageOdd hn he).of_dvd_nat (countDvd (p:=r) (pow_pos hs k))
+      rwa [Nat.factorization_pow,Finsupp.smul_apply,smul_eq_mul,mul_comm k] at hh
+    obtain ⟨p,hp1,hp2,hp3,hp4,hp5⟩ := orderWitness (x:=n) (y:=s) hq (lengthOdd hn)
+      (down n s) hp (Nat.gcd_dvd_left _ _) (dvd_mul_right _ _) hqr
+    have hd : H ∣ ∏ r ∈ down s n, leftPart s n k r := by
+      have hh : H ∣ rising U s n k := Nat.gcd_dvd_right _ _
+      simpa only [down,Finset.union_comm s.primeFactors n.primeFactors,rising,U] using hh
+    obtain ⟨r,hr1,hr2,hr3,hr4,hr5⟩ := orderWitness (x:=s) (y:=n) hq hso
+      (down s n) hp hd (dvd_mul_left _ _) hqr
+    have hne : p ≠ r := by
+      rintro rfl
+      exact (Finset.mem_filter.mp hp1).2.not_ge (Finset.mem_filter.mp hr1).2.le
+    exact ⟨p,r,hp1,hr1,hne,hp2,hr2,hp3,hp4,hp5,hr3,hr4,hr5⟩
+
+  let s := σ 1 n
+  let k := σ 0 n
+  let U := n.primeFactors ∪ s.primeFactors
+  let H := (rising U n s k).gcd (rising U s n k)
+  let L := lengths n k (down n s) * lengths s k (down s n)
+  let R := H / H.gcd L
+  have hd : R ∣ σ 1 (n^k) := by
+    have hp : ∀ p ∈ U, Nat.Prime p := fun _ h =>
+      (Finset.mem_union.mp h).elim Nat.prime_of_mem_primeFactors Nat.prime_of_mem_primeFactors
+    have h1 : R ∣ H := Nat.div_dvd_of_dvd (Nat.gcd_dvd_left _ _)
+    have h2 : H ∣ rising U n s k := Nat.gcd_dvd_left _ _
+    apply (h1.trans h2).trans
+    rw [rows hn U hp Finset.subset_union_left]
+    unfold rising
+    rw [Finset.prod_filter]
+    apply Finset.prod_dvd_prod_of_dvd
+    intro p h
+    split
+    · rw [sigma_one_apply_prime_pow (hp p h)]
+      exact partDvd _ _ _ _
+    exact one_dvd _
+  have hs : 2 ≤ n/n.gcd s ∧ (n/n.gcd s)^(k-4*(k/4)) < R :=
+    ⟨(bothOrders hn he hbad (budget h48) (by omega)).1,
+      (bothOrders hn he hbad (budget h48) (by omega)).2.1⟩
+  have hr : 1 < R := lt_of_le_of_lt (show 1 ≤ (n/n.gcd s)^(k-4*(k/4)) from Nat.succ_le_of_lt (pow_pos (lt_of_lt_of_le (by decide : 0 < 2) hs.1) _)) hs.2
+  refine ⟨hs.1,R,hr,hd,fun c hc hck => (bothOrders hn he hbad hc hck).2.1,?_⟩
+  intro q hq hqr
+  obtain ⟨p,r,hp,hrr,hne,_,_,ha⟩ := (bothOrders hn he hbad (budget h48)
+    (by omega)).2.2 q hq hqr
+  have hs0 : 0 < s := sigma_pos _ _ hn.ne'
+  exact ⟨p,r,(dropped hn hs0 hp).1,(dropped hs0 hn hrr).1,hne,
+    (Finset.mem_filter.mp hp).2,(Finset.mem_filter.mp hrr).2,ha⟩
+
+end OrderGap
+
 /-- For odd divisor count both bases are squares. The count is at least
-77, or at least 91 for an even input. It must also pass the prime tests. -/
+77, or at least 91 for an even input. Its changing prime factors must also
+satisfy the divisibility and multiplicative order conditions below. -/
 def H1 : Prop :=
   ∀ x y k : ℕ, 0 < x → Odd y → σ 1 (x^2) = y^2 → σ 0 (x^2) = k → ¬ 3 ∣ k →
     (∀ q r : ℕ, q.Prime → Odd q → 0 < r → k ≠ q^r) →
@@ -3850,6 +4726,16 @@ def H1 : Prop :=
     77 ≤ k → (Even (x^2) → 91 ≤ k) →
     (5 ∣ k → (∃ z : ℕ, x^2=z^4) → ∃ d : ℕ, d ∣ k ∧ d % 5 = 4) →
     (∀ q e : ℕ, q.Prime → q*(q-1) ∣ (2*k)^e → ¬ q ∣ 2^(k+1)-1) →
+    (let n := x^2
+     let s := y^2
+     2 ≤ n/n.gcd s ∧ ∃ R : ℕ, 1 < R ∧ R ∣ σ 1 (n^k) ∧
+       (∀ c : ℕ, k*k+1 ≤ 2^c → 4*c ≤ k → (n/n.gcd s)^(k-4*c) < R) ∧
+       ∀ q : ℕ, q.Prime → q ∣ R → ∃ p r : ℕ, p.Prime ∧ r.Prime ∧ p ≠ r ∧
+         s.factorization p < n.factorization p ∧ n.factorization r < s.factorization r ∧
+         1 < orderOf (p:ZMod q) ∧ orderOf (p:ZMod q) ∣ n.factorization p*k+1 ∧
+         orderOf (p:ZMod q) ∣ q-1 ∧
+         1 < orderOf (r:ZMod q) ∧ orderOf (r:ZMod q) ∣ s.factorization r*k+1 ∧
+         orderOf (r:ZMod q) ∣ q-1) →
     σ 1 (y^(2*k)) ≠ (2^(k+1)-1) * σ 1 (x^(2*k))
 
 /-- When halving the divisor count leaves an odd count, the reduced
@@ -3973,17 +4859,20 @@ theorem main : H1 → H2 → H3 → H4 → type_of% @OMA.S_mse_1402023.main := b
     have hct : ∀ q : ℕ, q.Prime → Odd q → q-1 ∣ 2*σ 0 n → q ∣ σ 0 n → q ∣ 2^σ 0 n-1 :=
       fun q hq ho hd hk => squareCountTest hn' hq ho hs hd hk horig
     have h77 := squareMinimum hn' hs horig
+    have hpair := OrderGap.pairedOrders hn' horig
+      (fun h => (squareBase hn' hs he).2 h.2) (by omega)
     have h91 : Even n → 91 ≤ σ 0 n := fun hv => evenMinimum hn' hs hv horig
     have h5 := fun hk ht => fourthFive hn' hk ht horig
     have hfp : ∀ q e : ℕ, q.Prime → q*(q-1) ∣ (2*σ 0 n)^e → ¬ q ∣ 2^(σ 0 n+1)-1 :=
       fun q e hq hd => forbidPrime hn' hq hd horig
     obtain ⟨x, rfl⟩ := hs
-    rw [← pow_two x] at hn' he hy h3 hpp hct h77 h91 h5 hfp
+    rw [← pow_two x] at hn' he hy h3 hpp hct h77 h91 h5 hfp hpair
     rw [← pow_two y] at hy
     have hx : 0 < x := Nat.pos_of_ne_zero (by intro h; simp [h] at hn')
     have hyo := (oddSigmaSquare hx.ne').2
     rw [hy, Nat.odd_pow_iff (by decide : (2 : ℕ) ≠ 0)] at hyo
     rw [hy, ← pow_mul, ← pow_mul] at he
-    exact (h₁ x y _ hx hyo hy rfl h3 hpp hct h77 h91 h5 hfp he).elim
+    rw [hy] at hpair
+    exact (h₁ x y _ hx hyo hy rfl h3 hpp hct h77 h91 h5 hfp hpair he).elim
 
 end OMA.R_mse_1402023_R2
